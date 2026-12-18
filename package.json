@@ -1,6 +1,6 @@
 {
   "name": "work-tracker",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Self-hosted & portable time tracker with live SSE sync, global currency conversion, Pomodoro, analytics heatmap, and AES-256-GCM encrypted backups.",
   "main": "server.js",
   "scripts": {

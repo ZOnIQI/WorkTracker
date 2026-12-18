@@ -2754,3 +2754,146 @@ body.hide-reporting .proj-report-btn {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+
+/* === Work Tracker v2.1: Slate Theme, Density, Earnings Toggle, Presets & Workspaces === */
+body[data-theme="slate"] {
+  --bg: #0f172a;
+  --card-bg: #1e293b;
+  --surface-2: #0b1220;
+  --surface-hover: rgba(148, 163, 184, 0.08);
+  --border: #334155;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --shadow: 0 10px 30px rgba(2, 6, 23, 0.45);
+}
+
+body.density-compact .card { padding: 14px; }
+body.density-compact .header { margin-bottom: 10px; }
+body.density-compact .stats-bar { margin-bottom: 10px; padding: 8px 10px; }
+body.density-compact .log-item { padding: 7px 10px; }
+body.density-compact .project-header { padding: 9px 12px; }
+
+body.hide-earnings .rate-input-wrap,
+body.hide-earnings #taskRateInput,
+body.hide-earnings #monthlyPlanWrap,
+body.hide-earnings .earn-badge,
+body.hide-earnings .money-pill,
+body.hide-earnings .proj-earnings,
+body.hide-earnings .session-earnings {
+  display: none !important;
+}
+
+.workspace-switcher {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  margin-left: 6px;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.preset-card strong { font-size: 0.8rem; }
+.preset-card span { font-size: 0.69rem; color: var(--text-muted); }
+.preset-card:hover { border-color: var(--green-hover); }
+.preset-card.active {
+  border-color: var(--green-hover);
+  background: var(--green-glow);
+}
+
+.workspaces-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.ws-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.ws-chip.active {
+  border-color: var(--green-hover);
+  background: var(--green-glow);
+}
+
+.ws-chip button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.78rem;
+  padding: 0 2px;
+}
+.ws-chip button:hover { color: var(--red-hover); }
+
+.accent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.accent-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.accent-swatch:hover { transform: scale(1.1); }
+.accent-swatch.active { border-color: var(--text); transform: scale(1.12); }
+
+.accent-custom-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-left: auto;
+  cursor: pointer;
+}
+.accent-custom-label input[type="color"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}

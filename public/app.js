@@ -87,6 +87,20 @@ function applyLayoutPreferences(settings) {
   document.body.classList.toggle('hide-timeline', s.showTimeline !== true);
   document.body.classList.toggle('hide-heatmap', s.showHeatmap === false);
   document.body.classList.toggle('hide-reporting', s.showReporting === false);
+  document.body.classList.toggle('hide-earnings', s.showEarnings === false);
+  document.body.classList.toggle('density-compact', s.uiDensity === 'compact');
+  const unrepLbl = document.getElementById('topUnrepLabel');
+  if (unrepLbl) {
+    const lbl = (s.reportingLabel && String(s.reportingLabel).trim()) || 'Reported';
+    unrepLbl.textContent = lbl.toLowerCase() === 'reported' ? 'Unreported' : `Un-${lbl}`;
+  }
+  if (s.themeBase && THEMES.includes(s.themeBase) && document.body.dataset.theme !== s.themeBase) {
+    applyTheme(s.themeBase);
+  }
+  if (s.accentColor && /^#[0-9a-fA-F]{6}$/.test(s.accentColor)) {
+    applyAccentHex(s.accentColor);
+  }
+  renderWorkspaceSwitcher(s);
 }
 
 function resizeRateInput() {
@@ -269,6 +283,7 @@ function savePomo(syncServer = true, incrementCompleted = false) {
 }
 
 function playAlertChime(isWakeUp = false) {
+  if (lastData?.settings?.pomoSound === false) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -419,10 +434,11 @@ document.addEventListener('keydown', e => {
 });
 
 // --- THEME ---
-const THEMES = ['dim', 'amoled', 'light'];
+const THEMES = ['dim', 'amoled', 'slate', 'light'];
 const THEME_ICONS = {
   dim: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>',
   amoled: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"></circle></svg>',
+  slate: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"></rect><line x1="3" y1="12" x2="21" y2="12"></line></svg>',
   light: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>'
 };
 
@@ -746,9 +762,23 @@ async function fetchState() {
   }
 }
 
+let rawServerData = null;
+
+function buildScopedState(data) {
+  if (!data) return data;
+  const wsList = data.settings?.workspaces || [];
+  const activeWs = data.settings?.activeWorkspace || 'default';
+  if (wsList.length <= 1) return data;
+  const filteredLogs = (data.logs || []).filter(l => (l.workspace || 'default') === activeWs);
+  return { ...data, logs: filteredLogs };
+}
+
 function applyServerState(data, metaOnly = false) {
-  activeState = data.active;
-  lastData = data;
+  rawServerData = data;
+  const scoped = buildScopedState(data);
+  activeState = scoped.active;
+  lastData = scoped;
+  data = scoped;
   knownTasks = Array.from(new Set(data.logs.map(l => l.taskName)));
 
   const datalist = document.getElementById('knownTasksDatalist');
@@ -1870,9 +1900,10 @@ function renderProjectBreakdownCard(projectMap, totalMs) {
 function getWeekBoundaries(offset) {
   const now = new Date();
   const day = now.getDay();
-  const daysSinceSat = day === 6 ? 0 : day + 1;
+  const wsDay = [0, 1, 6].includes(Number(lastData?.settings?.weekStartDay)) ? Number(lastData.settings.weekStartDay) : 6;
+  const daysSinceStart = (day - wsDay + 7) % 7;
 
-  const startOfThisWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceSat);
+  const startOfThisWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceStart);
   startOfThisWeek.setDate(startOfThisWeek.getDate() + offset * 7);
 
   const days = [];
@@ -2987,6 +3018,17 @@ function openSettingsModal() {
   document.getElementById('setPomoWork').value = s.pomoWork ?? 40;
   document.getElementById('setPomoRest').value = s.pomoRest ?? 10;
   document.getElementById('setPomoAutoCycle').checked = Boolean(s.pomoAutoCycle);
+  if (document.getElementById('setPomoSound')) document.getElementById('setPomoSound').checked = s.pomoSound !== false;
+  if (document.getElementById('setWeekStartDay')) document.getElementById('setWeekStartDay').value = String(s.weekStartDay ?? 6);
+  if (document.getElementById('setReportingLabel')) document.getElementById('setReportingLabel').value = s.reportingLabel || 'Reported';
+  if (document.getElementById('setShowEarnings')) document.getElementById('setShowEarnings').checked = s.showEarnings !== false;
+  if (document.getElementById('setThemeBase')) document.getElementById('setThemeBase').value = s.themeBase || document.body.dataset.theme || 'dim';
+  if (document.getElementById('setUiDensity')) document.getElementById('setUiDensity').value = s.uiDensity || 'comfortable';
+  if (document.getElementById('setAccentColor')) document.getElementById('setAccentColor').value = s.accentColor || '#2ea043';
+  highlightAccentSwatch(s.accentColor || '#2ea043');
+  highlightPresetCard(s.workflowPreset || 'freelancer');
+  draftWorkspaces = JSON.parse(JSON.stringify(s.workspaces || [{ id: 'default', name: 'Work', preset: 'freelancer' }]));
+  renderWorkspacesEditor();
   if (typeof populatePlanAndFxSettings === 'function') populatePlanAndFxSettings(s);
   if (typeof loadBackupConfigUI === 'function') loadBackupConfigUI();
   document.getElementById('settingsModal').showModal();
@@ -3023,7 +3065,16 @@ async function saveSettings() {
     showGoalBar: Boolean(document.getElementById('setShowGoalBar')?.checked),
     pomoWork: parseInt(document.getElementById('setPomoWork').value, 10) || 40,
     pomoRest: parseInt(document.getElementById('setPomoRest').value, 10) || 10,
-    pomoAutoCycle: Boolean(document.getElementById('setPomoAutoCycle')?.checked)
+    pomoAutoCycle: Boolean(document.getElementById('setPomoAutoCycle')?.checked),
+    pomoSound: document.getElementById('setPomoSound') ? Boolean(document.getElementById('setPomoSound').checked) : true,
+    weekStartDay: parseInt(document.getElementById('setWeekStartDay')?.value ?? '6', 10),
+    reportingLabel: (document.getElementById('setReportingLabel')?.value || 'Reported').trim(),
+    showEarnings: document.getElementById('setShowEarnings') ? Boolean(document.getElementById('setShowEarnings').checked) : true,
+    workflowPreset: currentDraftPreset || 'custom',
+    themeBase: document.getElementById('setThemeBase')?.value || 'dim',
+    uiDensity: document.getElementById('setUiDensity')?.value || 'comfortable',
+    accentColor: document.getElementById('setAccentColor')?.value || '#2ea043',
+    workspaces: draftWorkspaces
   });
   document.getElementById('settingsModal').close();
   applyServerState(data, false);
@@ -3627,3 +3678,145 @@ function updateCurrencyAndPlanUI(active, allLogs, todayMs, unreportedMs) {
   `;
 }
 // === PLAN & FX ENGINE END ===
+
+
+// === Work Tracker v2.1: Presets, Workspaces & Custom Appearance Helpers ===
+let draftWorkspaces = [{ id: 'default', name: 'Work', preset: 'freelancer' }];
+let currentDraftPreset = 'freelancer';
+
+function hexToRgba(hex, alpha) {
+  const clean = String(hex || '#2ea043').replace('#', '');
+  if (clean.length !== 6) return `rgba(46, 160, 67, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function darkenHex(hex, factor = 0.84) {
+  const clean = String(hex || '#2ea043').replace('#', '');
+  if (clean.length !== 6) return '#238636';
+  const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * factor));
+  const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * factor));
+  const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * factor));
+  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+function applyAccentHex(hex) {
+  const root = document.documentElement;
+  root.style.setProperty('--green-hover', hex);
+  root.style.setProperty('--green', darkenHex(hex, 0.84));
+  root.style.setProperty('--green-glow', hexToRgba(hex, 0.24));
+}
+
+function highlightAccentSwatch(hex) {
+  const target = String(hex || '').toLowerCase();
+  document.querySelectorAll('.accent-swatch').forEach(btn => {
+    const bg = btn.getAttribute('onclick') || '';
+    btn.classList.toggle('active', bg.toLowerCase().includes(target));
+  });
+}
+
+function pickAccentColor(hex) {
+  const el = document.getElementById('setAccentColor');
+  if (el) el.value = hex;
+  highlightAccentSwatch(hex);
+  applyAccentHex(hex);
+}
+
+function previewAppearanceFromUI() {
+  const theme = document.getElementById('setThemeBase')?.value || 'dim';
+  const density = document.getElementById('setUiDensity')?.value || 'comfortable';
+  const accent = document.getElementById('setAccentColor')?.value || '#2ea043';
+  applyTheme(theme);
+  _safeStorageSet('localStorage', 'trackerTheme', theme);
+  document.body.classList.toggle('density-compact', density === 'compact');
+  applyAccentHex(accent);
+  highlightAccentSwatch(accent);
+}
+
+function highlightPresetCard(preset) {
+  currentDraftPreset = preset || 'custom';
+  document.querySelectorAll('.preset-card').forEach(card => {
+    card.classList.toggle('active', card.dataset.preset === currentDraftPreset);
+  });
+}
+
+function applyWorkflowPreset(preset) {
+  highlightPresetCard(preset);
+  const elEarn = document.getElementById('setShowEarnings');
+  const elRep = document.getElementById('setShowReporting');
+  const elGoal = document.getElementById('setGoalMode');
+  const elPomo = document.getElementById('setShowPomodoro');
+  const elLbl = document.getElementById('setReportingLabel');
+  if (preset === 'freelancer') {
+    if (elEarn) elEarn.checked = true;
+    if (elRep) elRep.checked = false;
+    if (elGoal) elGoal.value = 'money';
+    if (elPomo) elPomo.checked = true;
+    if (elLbl) elLbl.value = 'Billed';
+  } else if (preset === 'platform') {
+    if (elEarn) elEarn.checked = true;
+    if (elRep) elRep.checked = true;
+    if (elGoal) elGoal.value = 'money';
+    if (elPomo) elPomo.checked = true;
+    if (elLbl) elLbl.value = 'Reported';
+  } else if (preset === 'focus') {
+    if (elEarn) elEarn.checked = false;
+    if (elRep) elRep.checked = false;
+    if (elGoal) elGoal.value = 'hours';
+    if (elPomo) elPomo.checked = true;
+  }
+}
+
+function renderWorkspaceSwitcher(settings) {
+  const sel = document.getElementById('workspaceSwitcher');
+  if (!sel) return;
+  const list = settings?.workspaces || [];
+  const active = settings?.activeWorkspace || 'default';
+  if (list.length <= 1) {
+    sel.style.display = 'none';
+    return;
+  }
+  sel.style.display = 'inline-block';
+  sel.innerHTML = list
+    .map(w => `<option value="${escapeHtml(w.id)}"${w.id === active ? ' selected' : ''}>${escapeHtml(w.name)}</option>`)
+    .join('');
+}
+
+async function switchWorkspace(wsId) {
+  if (!wsId) return;
+  const data = await mutate('POST', '/api/settings', { activeWorkspace: wsId });
+  applyServerState(data, false);
+}
+
+function renderWorkspacesEditor() {
+  const wrap = document.getElementById('workspacesList');
+  if (!wrap) return;
+  const active = lastData?.settings?.activeWorkspace || 'default';
+  wrap.innerHTML = draftWorkspaces
+    .map(w => {
+      const canDel = w.id !== 'default';
+      return `<span class="ws-chip${w.id === active ? ' active' : ''}">${escapeHtml(w.name)}${
+        canDel ? `<button type="button" onclick="removeWorkspaceFromUI('${escapeHtml(w.id)}')" title="Remove workspace (logs move to Work)">&times;</button>` : ''
+      }</span>`;
+    })
+    .join('');
+}
+
+function addWorkspaceFromUI() {
+  const inp = document.getElementById('newWorkspaceName');
+  const name = (inp?.value || '').trim();
+  if (!name) return;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || ('ws-' + Date.now());
+  if (draftWorkspaces.some(w => w.id === slug || w.name.toLowerCase() === name.toLowerCase())) return;
+  draftWorkspaces.push({ id: slug, name, preset: currentDraftPreset || 'freelancer' });
+  if (inp) inp.value = '';
+  renderWorkspacesEditor();
+}
+
+function removeWorkspaceFromUI(id) {
+  if (id === 'default') return;
+  draftWorkspaces = draftWorkspaces.filter(w => w.id !== id);
+  renderWorkspacesEditor();
+}

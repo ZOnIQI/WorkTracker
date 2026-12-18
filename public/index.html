@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=40">
+  <link rel="stylesheet" href="style.css?v=41">
 </head>
 <body>
 
@@ -18,6 +18,7 @@
       <div class="header-left">
         <span class="status-dot" id="headerStatusDot" title="Idle"></span>
         <h1 class="app-title">Work Tracker</h1>
+        <select id="workspaceSwitcher" class="workspace-switcher" style="display:none;" onchange="switchWorkspace(this.value)" title="Active Workspace" aria-label="Active Workspace"></select>
         <span id="privacyBadge" class="privacy-badge" style="display:none;" title="Screenshot Privacy Mode Active (Read-Only)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>Private</span>
         <span id="offlineBadge" class="offline-badge" style="display:none;" title="Connection to server lost — retrying">Offline</span>
       </div>
@@ -43,7 +44,7 @@
           <b id="todayLoggedStr">0h 0m</b>
         </button>
         <button type="button" class="stat-pill-box unrep-pill" onclick="copyStatMinutes('unrep')" title="Tap to copy unreported minutes">
-          <span class="sp-label">Unreported</span>
+          <span class="sp-label" id="topUnrepLabel">Unreported</span>
           <b id="unrepLoggedStr">0h 0m</b>
         </button>
         <button type="button" class="stat-pill-box streak-pill" id="topStreakPill" onclick="openFullStats()" title="Tap to open Analytics &amp; Heatmap">
@@ -266,12 +267,35 @@
     <div class="settings-tabs" role="tablist">
       <button type="button" class="settings-tab active" data-tab="general" onclick="switchSettingsTab('general')">General</button>
       <button type="button" class="settings-tab" data-tab="currency" onclick="switchSettingsTab('currency')">Currency</button>
-      <button type="button" class="settings-tab" data-tab="layout" onclick="switchSettingsTab('layout')">Layout</button>
+      <button type="button" class="settings-tab" data-tab="layout" onclick="switchSettingsTab('layout')">Appearance</button>
       <button type="button" class="settings-tab" data-tab="backup" onclick="switchSettingsTab('backup')">Backup &amp; Security</button>
     </div>
 
     <!-- TAB 1: GENERAL -->
     <div class="settings-pane active" id="settingsPane-general">
+      <div class="settings-section-title">Workflow Preset</div>
+      <div class="preset-grid" id="presetGrid">
+        <button type="button" class="preset-card" data-preset="freelancer" onclick="applyWorkflowPreset('freelancer')">
+          <strong>Freelancer</strong>
+          <span>Hours + Dual Currency</span>
+        </button>
+        <button type="button" class="preset-card" data-preset="platform" onclick="applyWorkflowPreset('platform')">
+          <strong>Platform / AI</strong>
+          <span>+ Reported Status</span>
+        </button>
+        <button type="button" class="preset-card" data-preset="focus" onclick="applyWorkflowPreset('focus')">
+          <strong>Focus &amp; Study</strong>
+          <span>No Money · Pure Time</span>
+        </button>
+      </div>
+
+      <div class="settings-section-title">Workspaces (Optional)</div>
+      <div id="workspacesList" class="workspaces-list"></div>
+      <div class="fx-inline-row" style="margin-bottom:12px;">
+        <input type="text" id="newWorkspaceName" placeholder="Add workspace (e.g., Study, Side Project)" maxlength="32" style="flex:1;">
+        <button type="button" class="btn btn-secondary" style="height:38px; padding:0 12px; font-size:0.78rem;" onclick="addWorkspaceFromUI()">+ Add</button>
+      </div>
+
       <div class="settings-section-title">Goals &amp; Streak</div>
       <div class="stats-grid" style="margin-bottom:12px;">
         <div class="form-group" style="margin-bottom:0;">
@@ -314,9 +338,27 @@
           <input type="number" id="setPomoRest" min="1" max="120" placeholder="10">
         </div>
       </div>
-      <label class="checkbox-label" style="margin-bottom:14px; display:flex;">
+      <div class="stats-grid" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setWeekStartDay">Week Starts On</label>
+          <select id="setWeekStartDay">
+            <option value="6">Saturday</option>
+            <option value="0">Sunday</option>
+            <option value="1">Monday</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setReportingLabel">Status Badge Label</label>
+          <input type="text" id="setReportingLabel" maxlength="24" placeholder="Reported">
+        </div>
+      </div>
+      <label class="checkbox-label" style="margin-bottom:8px; display:flex;">
         <input type="checkbox" id="setPomoAutoCycle" class="session-checkbox">
         <span>Auto-cycle between Focus &amp; Break</span>
+      </label>
+      <label class="checkbox-label" style="margin-bottom:14px; display:flex;">
+        <input type="checkbox" id="setPomoSound" class="session-checkbox">
+        <span>Play Pomodoro chime sound</span>
       </label>
       <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
     </div>
@@ -369,8 +411,40 @@
       <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
     </div>
 
-    <!-- TAB 3: LAYOUT -->
+    <!-- TAB 3: APPEARANCE & LAYOUT -->
     <div class="settings-pane" id="settingsPane-layout">
+      <div class="settings-section-title">Theme &amp; Accent Color</div>
+      <div class="stats-grid" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setThemeBase">Base Theme</label>
+          <select id="setThemeBase" onchange="previewAppearanceFromUI()">
+            <option value="dim">Dark (Default)</option>
+            <option value="amoled">OLED Black</option>
+            <option value="slate">Midnight Slate</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setUiDensity">UI Density</label>
+          <select id="setUiDensity" onchange="previewAppearanceFromUI()">
+            <option value="comfortable">Comfortable</option>
+            <option value="compact">Compact</option>
+          </select>
+        </div>
+      </div>
+      <div class="accent-row" style="margin-bottom:12px;">
+        <button type="button" class="accent-swatch" style="background:#2ea043" onclick="pickAccentColor('#2ea043')" title="Emerald"></button>
+        <button type="button" class="accent-swatch" style="background:#06b6d4" onclick="pickAccentColor('#06b6d4')" title="Cyan"></button>
+        <button type="button" class="accent-swatch" style="background:#3b82f6" onclick="pickAccentColor('#3b82f6')" title="Blue"></button>
+        <button type="button" class="accent-swatch" style="background:#8b5cf6" onclick="pickAccentColor('#8b5cf6')" title="Violet"></button>
+        <button type="button" class="accent-swatch" style="background:#f59e0b" onclick="pickAccentColor('#f59e0b')" title="Amber"></button>
+        <button type="button" class="accent-swatch" style="background:#f43f5e" onclick="pickAccentColor('#f43f5e')" title="Rose"></button>
+        <label class="accent-custom-label" title="Custom Hex Color">
+          <span>Custom</span>
+          <input type="color" id="setAccentColor" value="#2ea043" oninput="previewAppearanceFromUI()">
+        </label>
+      </div>
+
       <div class="settings-section-title">Desktop &amp; Interface</div>
       <div class="form-group" style="margin-bottom:10px;">
         <label for="setTimerSide">Desktop Timer Position</label>
@@ -385,13 +459,14 @@
       </label>
       <div class="settings-section-title">Visible UI Elements</div>
       <div class="ui-toggles-grid" style="margin-bottom:14px;">
+        <label class="checkbox-label"><input type="checkbox" id="setShowEarnings" class="session-checkbox"><span>Earnings &amp; Rates</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowReporting" class="session-checkbox"><span>Reported / Unreported</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowStatsBar" class="session-checkbox"><span>Top Stats Bar</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowQuickTasks" class="session-checkbox"><span>Quick Task Pills</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowPomodoro" class="session-checkbox"><span>Pomodoro Button</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowGoalBar" class="session-checkbox"><span>Daily Goal Bar</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowTimeline" class="session-checkbox"><span>24h Timeline</span></label>
         <label class="checkbox-label"><input type="checkbox" id="setShowHeatmap" class="session-checkbox"><span>Heatmap &amp; Stats</span></label>
-        <label class="checkbox-label"><input type="checkbox" id="setShowReporting" class="session-checkbox"><span>Reported / Unreported</span></label>
       </div>
       <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
     </div>
@@ -590,6 +665,6 @@
 
   
 
-  <script src="app.js?v=40" defer></script>
+  <script src="app.js?v=41" defer></script>
 </body>
 </html>

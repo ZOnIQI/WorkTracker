@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -120,7 +120,17 @@ const DEFAULT_SETTINGS = {
   showTimeline: false,
   showHeatmap: true,
   showStatsBar: true,
-  showReporting: true
+  showReporting: true,
+  showEarnings: true,
+  reportingLabel: 'Reported',
+  workflowPreset: 'freelancer',
+  themeBase: 'dim',
+  accentColor: '#2ea043',
+  uiDensity: 'comfortable',
+  pomoSound: true,
+  weekStartDay: 6,
+  workspaces: [{ id: 'default', name: 'Work', preset: 'freelancer' }],
+  activeWorkspace: 'default'
 };
 
 function todayDateStr(ms) {
@@ -178,9 +188,36 @@ function normalizeState(parsed) {
     pomo.completedToday = 0;
   }
 
+  if (!Array.isArray(settings.workspaces) || settings.workspaces.length === 0) {
+    settings.workspaces = [{ id: 'default', name: 'Work', preset: settings.workflowPreset || 'freelancer' }];
+  } else {
+    settings.workspaces = settings.workspaces
+      .filter(w => w && typeof w.id === 'string' && w.id.trim())
+      .map(w => ({
+        id: String(w.id).trim().slice(0, 40),
+        name: String(w.name || w.id).trim().slice(0, 40),
+        preset: ['freelancer', 'platform', 'focus', 'custom'].includes(w.preset) ? w.preset : 'freelancer'
+      }));
+    if (!settings.workspaces.some(w => w.id === 'default')) {
+      settings.workspaces.unshift({ id: 'default', name: 'Work', preset: 'freelancer' });
+    }
+  }
+  if (!settings.workspaces.some(w => w.id === settings.activeWorkspace)) {
+    settings.activeWorkspace = 'default';
+  }
+  if (!['dim', 'amoled', 'slate', 'light'].includes(settings.themeBase)) settings.themeBase = 'dim';
+  if (!/^#[0-9a-fA-F]{6}$/.test(String(settings.accentColor || ''))) settings.accentColor = '#2ea043';
+  if (!['comfortable', 'compact'].includes(settings.uiDensity)) settings.uiDensity = 'comfortable';
+  if (![0, 1, 6].includes(Number(settings.weekStartDay))) settings.weekStartDay = 6;
+  if (typeof settings.reportingLabel !== 'string' || !settings.reportingLabel.trim()) settings.reportingLabel = 'Reported';
+  settings.reportingLabel = settings.reportingLabel.trim().slice(0, 24);
+  if (typeof settings.showEarnings !== 'boolean') settings.showEarnings = true;
+  if (typeof settings.pomoSound !== 'boolean') settings.pomoSound = true;
+
   logs.forEach(log => {
     if (typeof log.reported !== 'boolean') log.reported = false;
     if (typeof log.notes !== 'string') log.notes = '';
+    if (typeof log.workspace !== 'string' || !log.workspace.trim()) log.workspace = 'default';
     if (typeof log.rate !== 'number' || isNaN(log.rate)) log.rate = 0;
     if (typeof log.fxRate === 'number' && (isNaN(log.fxRate) || log.fxRate <= 0)) delete log.fxRate;
     if (typeof log.duration !== 'number' || isNaN(log.duration)) {
@@ -429,6 +466,7 @@ function finalizeActiveSession(data, endTime, notesOverride) {
   const taskName = data.active.taskName;
   const rate = Math.max(0, Number(data.active.rate) || 0);
   const fxRate = Number(data.active.fxRate) > 0 ? Number(data.active.fxRate) : getEffectiveSnapshotFx(data);
+  const workspace = data.active.workspace || data.settings?.activeWorkspace || 'default';
   const baseId = data.active.id || endTime;
 
   if (!isSameLocalDay(effectiveStart, endTime) && endTime > effectiveStart && totalDuration > 0) {
@@ -623,7 +661,8 @@ app.post('/api/settings', (req, res) => {
     pomoWork, pomoRest, dailyTargetMins, pomoAutoCycle,
     goalMode, dailyMoneyTarget, planMonthlyUsd, planDailyMins, planWorkdaysPerWeek,
     displayCurrency, secondaryCurrency, fxMode, usdToEgp, streakMinMins,
-    timerSide, forceMobileLayout, showTimeline, showHeatmap, showGoalBar, showPomodoro, showQuickTasks, showStatsBar, showReporting
+    timerSide, forceMobileLayout, showTimeline, showHeatmap, showGoalBar, showPomodoro, showQuickTasks, showStatsBar, showReporting,
+    showEarnings, reportingLabel, workflowPreset, themeBase, accentColor, uiDensity, pomoSound, weekStartDay, workspaces, activeWorkspace
   } = req.body || {};
   if (typeof pomoWork === 'number' && pomoWork > 0) data.settings.pomoWork = pomoWork;
   if (typeof pomoRest === 'number' && pomoRest > 0) data.settings.pomoRest = pomoRest;
@@ -654,6 +693,44 @@ app.post('/api/settings', (req, res) => {
   if (typeof showPomodoro === 'boolean') data.settings.showPomodoro = showPomodoro;
   if (typeof showQuickTasks === 'boolean') data.settings.showQuickTasks = showQuickTasks;
   if (typeof showStatsBar === 'boolean') data.settings.showStatsBar = showStatsBar;
+  if (typeof showEarnings === 'boolean') data.settings.showEarnings = showEarnings;
+  if (typeof reportingLabel === 'string' && reportingLabel.trim()) {
+    data.settings.reportingLabel = reportingLabel.trim().slice(0, 24);
+  }
+  if (['freelancer', 'platform', 'focus', 'custom'].includes(workflowPreset)) {
+    data.settings.workflowPreset = workflowPreset;
+  }
+  if (['dim', 'amoled', 'slate', 'light'].includes(themeBase)) {
+    data.settings.themeBase = themeBase;
+  }
+  if (typeof accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(accentColor.trim())) {
+    data.settings.accentColor = accentColor.trim();
+  }
+  if (['comfortable', 'compact'].includes(uiDensity)) {
+    data.settings.uiDensity = uiDensity;
+  }
+  if (typeof pomoSound === 'boolean') data.settings.pomoSound = pomoSound;
+  if ([0, 1, 6].includes(Number(weekStartDay))) data.settings.weekStartDay = Number(weekStartDay);
+  if (Array.isArray(workspaces) && workspaces.length > 0) {
+    const cleaned = workspaces
+      .filter(w => w && typeof w.id === 'string' && w.id.trim())
+      .map(w => ({
+        id: String(w.id).trim().slice(0, 40),
+        name: String(w.name || w.id).trim().slice(0, 40),
+        preset: ['freelancer', 'platform', 'focus', 'custom'].includes(w.preset) ? w.preset : 'freelancer'
+      }));
+    if (!cleaned.some(w => w.id === 'default')) {
+      cleaned.unshift({ id: 'default', name: 'Work', preset: 'freelancer' });
+    }
+    const validIds = new Set(cleaned.map(w => w.id));
+    data.logs.forEach(l => {
+      if (!validIds.has(l.workspace || 'default')) l.workspace = 'default';
+    });
+    data.settings.workspaces = cleaned;
+  }
+  if (typeof activeWorkspace === 'string' && (data.settings.workspaces || []).some(w => w.id === activeWorkspace)) {
+    data.settings.activeWorkspace = activeWorkspace;
+  }
   saveData(data, true);
   res.json(data);
 });
@@ -682,6 +759,7 @@ app.post('/api/start', (req, res) => {
   if (data.active) finalizeActiveSession(data, now);
 
   data.active = {
+    workspace: data.settings?.activeWorkspace || 'default',
     taskName: taskName && String(taskName).trim() ? String(taskName).trim() : 'Task',
     startTime: now,
     pausedMs: 0,
