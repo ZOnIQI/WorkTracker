@@ -1,0 +1,16 @@
+services:
+  work-tracker:
+    build: .
+    container_name: work-tracker
+    restart: unless-stopped
+    ports:
+      - "${PORT:-1234}:1234"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=1234
+      - WT_DB_FILE=/data/db.json
+      - WT_BACKUP_DIR=/data/backups
+      # Optional: set a strong passphrase (store in Bitwarden) to auto-encrypt backups as .wtbak
+      - WT_BACKUP_PASSWORD=${WT_BACKUP_PASSWORD:-}
+    volumes:
+      - ./data:/data

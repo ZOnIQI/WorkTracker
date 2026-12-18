@@ -1,0 +1,595 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Work Tracker</title>
+  <meta name="theme-color" content="#090d13" id="themeColorMeta">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=40">
+</head>
+<body>
+
+  <div class="container">
+    <header class="header">
+      <div class="header-left">
+        <span class="status-dot" id="headerStatusDot" title="Idle"></span>
+        <h1 class="app-title">Work Tracker</h1>
+        <span id="privacyBadge" class="privacy-badge" style="display:none;" title="Screenshot Privacy Mode Active (Read-Only)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>Private</span>
+        <span id="offlineBadge" class="offline-badge" style="display:none;" title="Connection to server lost — retrying">Offline</span>
+      </div>
+      <div class="header-right">
+        <button id="privacyToggleBtn" class="icon-action-btn" onclick="togglePrivacyMode()" title="Screenshot Privacy Mode (Alt+H)" aria-label="Toggle Privacy Mode"></button>
+        <button id="openManualBtn" class="icon-action-btn" onclick="openManualModal()" title="Log Past Session" aria-label="Log Past Session">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        </button>
+                <button id="settingsBtn" class="icon-action-btn" onclick="openSettingsModal()" title="Settings &amp; Layout" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+        <button id="themeToggle" class="icon-action-btn" onclick="toggleTheme()" title="Switch Theme" aria-label="Switch Theme"></button>
+        <button class="icon-action-btn" onclick="toggleMiniMode()" title="Standby / Mini Mode" aria-label="Mini Mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="stats-bar">
+      <div class="stats-bar-metrics">
+        <button type="button" class="stat-pill-box" onclick="copyStatMinutes('today')" title="Tap to copy today's total minutes">
+          <span class="sp-label">Today</span>
+          <b id="todayLoggedStr">0h 0m</b>
+        </button>
+        <button type="button" class="stat-pill-box unrep-pill" onclick="copyStatMinutes('unrep')" title="Tap to copy unreported minutes">
+          <span class="sp-label">Unreported</span>
+          <b id="unrepLoggedStr">0h 0m</b>
+        </button>
+        <button type="button" class="stat-pill-box streak-pill" id="topStreakPill" onclick="openFullStats()" title="Tap to open Analytics &amp; Heatmap">
+          <span class="sp-label">Streak</span>
+          <b id="topStreakStr">🔥 0d</b>
+        </button>
+      </div>
+      <div class="stats-bar-actions">
+        <button class="btn-subtle" onclick="copyAllUnreportedSummary('bullets')" title="Copy unreported sessions as bullet list">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          Copy List
+        </button>
+        <button class="btn-subtle" onclick="copyAllUnreportedSummary('table')" title="Copy unreported sessions as Markdown table">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="12" y1="3" x2="12" y2="21"></line></svg>
+          Table
+        </button>
+        <button class="btn-subtle" onclick="openFullStats()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+          Dashboard
+        </button>
+      </div>
+    </div>
+
+    <div class="card" id="mainCard">
+      <!-- Top bar in Mini Mode -->
+      <div id="miniModeHeader" class="mini-mode-header" style="display:none;">
+        <div class="mini-header-meta">
+          <span id="standbyClock" class="standby-clock">00:00:00</span>
+          <button type="button" id="miniTaskTitleBtn" class="mini-task-title-btn" onclick="toggleMiniTaskSwitcher()" title="Tap to switch or start a task">
+            <span id="miniTaskTitle" class="mini-task-title">Standby</span>
+            <span class="mini-task-caret" id="miniTaskCaret">▾</span>
+          </button>
+        </div>
+        <div class="mini-header-actions">
+          <button id="miniPrivacyBtn" class="icon-action-btn" onclick="togglePrivacyMode()" title="Screenshot Privacy Mode (Alt+H)" aria-label="Toggle Privacy Mode"></button>
+          <button id="nightShiftBtn" class="icon-action-btn" onclick="toggleNightShift()" title="Toggle Red-Shift Night Dimmer" aria-label="Toggle Night Dimmer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
+          <button id="exitMiniBtn" class="icon-action-btn" onclick="toggleMiniMode()" title="Exit Mini Mode" aria-label="Exit Mini Mode">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- In-Place Mini Mode Task Switcher Popover -->
+      <div id="miniTaskSwitcher" class="mini-task-switcher" style="display:none;">
+        <div class="mini-switcher-input-row">
+          <input type="text" id="miniSwitchInput" placeholder="Project: Task..." autocomplete="off">
+          <button type="button" class="btn btn-start" style="padding:8px 14px; font-size:0.82rem;" onclick="submitMiniSwitchInput()">Go</button>
+        </div>
+      </div>
+
+      <div class="task-input-row">
+        <div class="input-wrap">
+          <input type="text" id="taskInput" placeholder="Project: Specific Task (e.g. Acme: API Auth)" autocomplete="off">
+          <button type="button" id="toggleNoteBtn" class="note-toggle-btn" style="display:none;" onclick="toggleNotesInput()" title="Add / Edit Session Note" aria-label="Toggle Session Note">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+          </button>
+          <div id="suggestDropdown" class="suggest-dropdown"></div>
+        </div>
+        <div class="rate-input-wrap" id="rateInputWrap" title="Hourly rate ($/hr) for this project">
+          <span class="rate-prefix">$</span>
+          <input type="number" id="taskRateInput" min="0" step="0.5" placeholder="25" autocomplete="off">
+          <span class="rate-suffix">/hr</span>
+        </div>
+      </div>
+      <div id="recentTasksQuickRow" class="recent-tasks-quick-row" style="display:none;"></div>
+
+      <div id="activeNotesWrap" class="active-notes-wrap" style="display:none;">
+        <input type="text" id="activeNotes" placeholder="Session notes, ticket ID, or PR link..." oninput="debouncedSaveNotes()" onblur="saveActiveNotes()">
+      </div>
+
+      <!-- Center Stage (Pomodoro + Timer + Badge) -->
+      <div class="mini-center-stage" id="miniCenterStage">
+        <div class="timer-container">
+          <button class="adjust-btn" id="adjMinus" style="display:none;" onclick="adjustTimerCustom(-1)" title="Subtract Time" aria-label="Subtract Time">−</button>
+          <div class="timer-display" id="timerDisplay">00:00:00</div>
+          <button class="adjust-btn" id="adjPlus" style="display:none;" onclick="adjustTimerCustom(1)" title="Add Time" aria-label="Add Time">+</button>
+        </div>
+
+        <div id="quickAdjustConfig" class="quick-adjust-config" style="display:none;">
+          <span>Step</span>
+          <input type="number" id="customAdjustMins" value="5" min="1" max="240" title="Minutes per -/+ click">
+          <span>m</span>
+          <span class="config-sep">·</span>
+          <span>Limit</span>
+          <input type="number" id="taskLimitMins" placeholder="Off" min="0" max="720" oninput="debouncedSaveNotes()" onblur="saveActiveNotes()" title="Optional time cap (min) for this task — leave blank for none">
+          <span>m</span>
+        </div>
+
+        <div id="taskLimitBanner" class="task-limit-banner" style="display:none;">
+          <span id="taskLimitBannerText"></span>
+        </div>
+
+        <div id="longRunningBanner" class="long-running-banner" style="display:none;">
+          <span>Timer running for 4h+ — forgot to stop?</span>
+          <button class="banner-link-btn" onclick="adjustTimerCustom(-60 / (parseInt(document.getElementById('customAdjustMins').value, 10) || 5))">−1h</button>
+        </div>
+
+        <div class="paused-badge" id="pausedBadge">PAUSED</div>
+      </div>
+
+      <!-- Bottom Stage (24h Timeline + Goal Bar + Controls) -->
+      <div class="mini-bottom-stage">
+        <div id="todayTimelineContainer" class="today-timeline-container" style="display:none;"></div>
+        <div id="millionPlanCard" class="million-plan-card" style="display:none;"></div>
+        <div id="targetBarContainer" class="target-bar-container" style="display:none;" title="Daily Goal Progress">
+          <div class="target-bar-track">
+            <div id="targetBarFill" class="target-bar-fill"></div>
+          </div>
+          <div class="target-bar-labels">
+            <span id="targetBarText">Daily Goal</span>
+            <span id="targetBarPct">0%</span>
+          </div>
+        </div>
+
+        <button id="startBtn" class="btn btn-start btn-full" onclick="startTimer()">
+          <span>Start Timer</span>
+          <span class="kbd-hint">Enter</span>
+        </button>
+
+        <div id="activeControls" class="active-controls">
+          <button id="pauseResumeBtn" class="btn btn-pause" onclick="togglePause()">Pause</button>
+          <button id="stopBtn" class="btn btn-stop" onclick="stopTimer()">Complete &amp; Log</button>
+          <button id="discardBtn" class="btn btn-discard" onclick="discardTimer()" title="Cancel &amp; discard timer without logging" aria-label="Discard Timer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+          </button>
+        </div>
+
+        <div class="pomo-compact-row">
+          <button type="button" id="pomoToggleBtn" class="pomo-toggle-btn" onclick="togglePomoDrawer()" title="Pomodoro &amp; Break Timer">
+            <span id="pomoDisplay">🍅 Pomodoro</span>
+            <span id="pomoCountBadge" class="pomo-count-badge" style="display:none;">×0</span>
+            <span class="pomo-caret">▾</span>
+          </button>
+        </div>
+
+        <div class="pomo-pill" id="pomoWrap" style="display:none;">
+          <div class="pomo-actions" style="width:100%; justify-content:center;">
+            <button id="pomoBtnWork" class="pomo-chip" onclick="startPomo('work')" title="Start Focus Block">🍅 Focus</button>
+            <button id="pomoBtnRest" class="pomo-chip" onclick="startPomo('rest')" title="Start Break">☕ Break</button>
+            <button id="pomoBtnNap" class="pomo-chip" onclick="startPomo('nap')" title="Start 20-Minute Power Nap">⚡ 20m Nap</button>
+            <button id="pomoBtnStop" class="pomo-chip pomo-chip-stop" onclick="stopPomo()" style="display:none;" title="Reset Pomodoro">Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input type="text" id="searchInput" placeholder="Filter by project, task, or note..." oninput="if(lastData) render(lastData)">
+        <button id="clearSearchBtn" class="clear-search-btn" style="display:none;" onclick="clearSearch()" title="Clear search" aria-label="Clear search">×</button>
+      </div>
+      <select id="filterSelect" onchange="if(lastData) render(lastData)" aria-label="Filter sessions">
+        <option value="all">All Sessions</option>
+        <option value="unreported">Unreported</option>
+        <option value="reported">Reported</option>
+        <option value="today">Today Only</option>
+      </select>
+    </div>
+
+    <div class="view-tabs">
+      <div class="view-tabs-left">
+        <button id="tabProjects" class="tab-btn active" onclick="switchView('projects')">Projects</button>
+        <button id="tabWeek" class="tab-btn" onclick="switchView('week')">Week</button>
+        <button id="tabMonth" class="tab-btn" onclick="switchView('month')">Month</button>
+      </div>
+      <div id="expandAllControls" class="expand-all-controls">
+        <button class="btn-page" onclick="toggleExpandAll()" id="expandAllBtn" title="Expand or collapse all projects">Expand All</button>
+      </div>
+      <div id="paginationControls" class="pagination-controls">
+        <button class="btn-page" onclick="changePage(-1)" title="Previous" aria-label="Previous">◀</button>
+        <span id="pageLabel"></span>
+        <button class="btn-page" onclick="changePage(0)" id="pageResetBtn" title="Jump to current" style="display:none;">Today</button>
+        <button class="btn-page" onclick="changePage(1)" title="Next" aria-label="Next">▶</button>
+      </div>
+    </div>
+
+    <div class="projects-container" id="projectsContainer"></div>
+    <div id="desktopAnalyticsMount" class="desktop-analytics-mount"></div>
+  </div>
+
+  <!-- Shared Datalist for Task Autocomplete inside Modals -->
+  <datalist id="knownTasksDatalist"></datalist>
+
+  <div id="undoToast" class="undo-toast" role="status" aria-live="polite">
+    <span id="undoToastMsg"></span>
+    <div class="undo-toast-actions">
+      <button id="undoToastBtn" class="undo-btn" onclick="undoToastAction && undoToastAction()">Undo</button>
+      <button class="undo-dismiss-btn" onclick="hideUndoToast()" aria-label="Dismiss">×</button>
+    </div>
+  </div>
+
+  <!-- Dashboard Modal -->
+  <dialog id="statsModal">
+    <div class="modal-header">
+      <h3>Dashboard &amp; Analytics</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('statsModal').close()" aria-label="Close">✕</button>
+    </div>
+    <div class="stats-grid">
+      <div class="stat-box" onclick="copyStatMinutes('today')" style="cursor:pointer;" title="Click to copy Today's minutes"><span>Today</span><b id="modalTodayTime">0h 0m</b></div>
+      <div class="stat-box"><span>This Week</span><b id="modalWeekTime">0h 0m</b></div>
+      <div class="stat-box unrep modal-unrep-box" onclick="copyStatMinutes('unrep')" style="cursor:pointer;" title="Click to copy Unreported minutes"><span>Unreported</span><b id="modalUnrepTime">0h 0m</b></div>
+      <div class="stat-box"><span>Total Lifetime</span><b id="modalTotalTime">0h 0m</b></div>
+    </div>
+    <div id="modalAnalyticsMount"></div>
+  </dialog>
+
+  <!-- Dedicated Settings Modal (v2 Tabbed) -->
+  <dialog id="settingsModal" class="settings-modal-v2">
+    <div class="modal-header">
+      <h3 class="modal-title-row">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        <span>Settings</span>
+      </h3>
+      <button class="icon-action-btn" onclick="document.getElementById('settingsModal').close()" aria-label="Close">✕</button>
+    </div>
+
+    <div class="settings-tabs" role="tablist">
+      <button type="button" class="settings-tab active" data-tab="general" onclick="switchSettingsTab('general')">General</button>
+      <button type="button" class="settings-tab" data-tab="currency" onclick="switchSettingsTab('currency')">Currency</button>
+      <button type="button" class="settings-tab" data-tab="layout" onclick="switchSettingsTab('layout')">Layout</button>
+      <button type="button" class="settings-tab" data-tab="backup" onclick="switchSettingsTab('backup')">Backup &amp; Security</button>
+    </div>
+
+    <!-- TAB 1: GENERAL -->
+    <div class="settings-pane active" id="settingsPane-general">
+      <div class="settings-section-title">Goals &amp; Streak</div>
+      <div class="stats-grid" style="margin-bottom:12px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setPlanMonthlyUsd">Monthly Goal ($ USD)</label>
+          <input type="number" id="setPlanMonthlyUsd" min="50" step="50" placeholder="1000">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setPlanDailyHours">Workday Goal (h/day)</label>
+          <input type="number" id="setPlanDailyHours" min="0.5" max="16" step="0.25" placeholder="2">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setGoalMode">Daily Bar Mode</label>
+          <select id="setGoalMode">
+            <option value="money">Money ($/day)</option>
+            <option value="hours">Hours (h/day)</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setDailyMoneyTarget">Daily Money Bar ($/day)</label>
+          <input type="number" id="setDailyMoneyTarget" min="0" step="5" placeholder="50">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setDailyTarget">Daily Hours Bar (h/day)</label>
+          <input type="number" id="setDailyTarget" min="0" max="24" step="0.5" placeholder="2">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setStreakMinMins">Streak Min (min/day)</label>
+          <input type="number" id="setStreakMinMins" min="1" max="720" placeholder="120">
+        </div>
+      </div>
+
+      <div class="settings-section-title">Pomodoro Timer</div>
+      <div class="stats-grid" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setPomoWork">Focus (min)</label>
+          <input type="number" id="setPomoWork" min="1" max="240" placeholder="40">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setPomoRest">Break (min)</label>
+          <input type="number" id="setPomoRest" min="1" max="120" placeholder="10">
+        </div>
+      </div>
+      <label class="checkbox-label" style="margin-bottom:14px; display:flex;">
+        <input type="checkbox" id="setPomoAutoCycle" class="session-checkbox">
+        <span>Auto-cycle between Focus &amp; Break</span>
+      </label>
+      <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
+    </div>
+
+    <!-- TAB 2: CURRENCY -->
+    <div class="settings-pane" id="settingsPane-currency">
+      <div class="settings-section-title">Currency Display &amp; Exchange Rate</div>
+      <div class="stats-grid" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setDisplayCurrency">Display Mode</label>
+          <select id="setDisplayCurrency">
+            <option value="usd">USD Only ($)</option>
+            <option value="dual">Local + USD</option>
+            <option value="local">Local Currency Only</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setSecondaryCurrency">Local Currency</label>
+          <select id="setSecondaryCurrency" onchange="updateCurrencyLabels()">
+            <option value="EGP">EGP — Egyptian Pound</option>
+            <option value="EUR">EUR — Euro</option>
+            <option value="GBP">GBP — British Pound</option>
+            <option value="SAR">SAR — Saudi Riyal</option>
+            <option value="AED">AED — UAE Dirham</option>
+            <option value="CAD">CAD — Canadian Dollar</option>
+            <option value="AUD">AUD — Australian Dollar</option>
+            <option value="INR">INR — Indian Rupee</option>
+            <option value="TRY">TRY — Turkish Lira</option>
+            <option value="BRL">BRL — Brazilian Real</option>
+            <option value="JPY">JPY — Japanese Yen</option>
+            <option value="CHF">CHF — Swiss Franc</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0; grid-column: 1 / -1;">
+          <label for="setFxMode">Exchange Rate Mode</label>
+          <select id="setFxMode">
+            <option value="session">Rate on Session Day</option>
+            <option value="month_avg">Monthly Average</option>
+            <option value="manual">Manual Fixed Rate</option>
+          </select>
+        </div>
+      </div>
+      <div class="fx-inline-row" style="margin-bottom:14px;">
+        <div class="form-group" style="margin-bottom:0; flex:1;">
+          <label for="setUsdToEgp" id="lblUsdToEgp">Fallback / Manual Rate (Local / USD)</label>
+          <input type="number" id="setUsdToEgp" min="0.01" step="0.01" placeholder="50">
+        </div>
+        <button type="button" class="btn btn-secondary" style="height:40px; align-self:flex-end; padding:0 12px; font-size:0.78rem;" onclick="refreshLiveFxFromUI()" id="btnFetchLiveFx">Fetch Live</button>
+      </div>
+      <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
+    </div>
+
+    <!-- TAB 3: LAYOUT -->
+    <div class="settings-pane" id="settingsPane-layout">
+      <div class="settings-section-title">Desktop &amp; Interface</div>
+      <div class="form-group" style="margin-bottom:10px;">
+        <label for="setTimerSide">Desktop Timer Position</label>
+        <select id="setTimerSide">
+          <option value="right">Right Side</option>
+          <option value="left">Left Side</option>
+        </select>
+      </div>
+      <label class="checkbox-label" style="margin-bottom:12px; display:flex;">
+        <input type="checkbox" id="setForceMobile" class="session-checkbox">
+        <span>Compact single-column layout on Desktop</span>
+      </label>
+      <div class="settings-section-title">Visible UI Elements</div>
+      <div class="ui-toggles-grid" style="margin-bottom:14px;">
+        <label class="checkbox-label"><input type="checkbox" id="setShowStatsBar" class="session-checkbox"><span>Top Stats Bar</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowQuickTasks" class="session-checkbox"><span>Quick Task Pills</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowPomodoro" class="session-checkbox"><span>Pomodoro Button</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowGoalBar" class="session-checkbox"><span>Daily Goal Bar</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowTimeline" class="session-checkbox"><span>24h Timeline</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowHeatmap" class="session-checkbox"><span>Heatmap &amp; Stats</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="setShowReporting" class="session-checkbox"><span>Reported / Unreported</span></label>
+      </div>
+      <button class="btn btn-start btn-full" onclick="saveSettings()">Save Settings</button>
+    </div>
+
+    <!-- TAB 4: BACKUP & SECURITY -->
+    <div class="settings-pane" id="settingsPane-backup">
+      <div class="backup-card">
+        <div class="settings-section-title" style="margin-top:0;">Encrypted Export (AES-256-GCM · .wtbak)</div>
+        <p class="backup-hint">Protects project names, rates, and logs with scrypt + AES-256-GCM. Store the password in Bitwarden or your password manager.</p>
+        <div class="fx-inline-row" style="margin-bottom:8px;">
+          <input type="password" id="encExportPassword" placeholder="Encryption password (min 8 chars)" autocomplete="new-password" style="flex:1;">
+          <button type="button" class="btn btn-start" style="height:40px; padding:0 14px; font-size:0.8rem;" onclick="downloadEncryptedBackup()">Export .wtbak</button>
+        </div>
+        <div class="backup-row-btns">
+          <button type="button" class="btn btn-secondary" style="flex:1; font-size:0.78rem;" onclick="location.href='/api/backup'">Plain JSON</button>
+          <button type="button" class="btn btn-secondary" style="flex:1; font-size:0.78rem;" onclick="exportCSV()">Export CSV</button>
+        </div>
+      </div>
+
+      <div class="backup-card">
+        <div class="settings-section-title" style="margin-top:0;">Import / Restore (.wtbak or Legacy db.json)</div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <input type="file" id="restoreFile" accept=".wtbak,.json" onchange="onRestoreFileSelected()" style="padding:7px; font-size:0.82rem;">
+        </div>
+        <div class="form-group" id="restorePasswordWrap" style="display:none; margin-bottom:8px;">
+          <label for="restorePassword">Decryption Password</label>
+          <input type="password" id="restorePassword" placeholder="Enter password for .wtbak file" autocomplete="current-password">
+        </div>
+        <button type="button" class="btn btn-pause btn-full" onclick="handleRestore()">Restore Backup</button>
+      </div>
+
+      <div class="backup-card">
+        <div class="backup-card-head">
+          <div class="settings-section-title" style="margin:0;">Automatic Daily Backups</div>
+          <span id="autoEncryptBadge" class="status-pill-mini">Plain</span>
+        </div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <label for="cfgBackupDir">Backup Folder (local path or server share)</label>
+          <input type="text" id="cfgBackupDir" placeholder="Default: ./backups">
+        </div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <label for="cfgBackupPassword">Auto-Encryption Password (leave blank to keep current)</label>
+          <input type="password" id="cfgBackupPassword" placeholder="Min 8 chars to auto-encrypt daily backups" autocomplete="new-password">
+        </div>
+        <div class="backup-row-btns">
+          <button type="button" class="btn btn-secondary" style="flex:1; font-size:0.78rem;" onclick="saveBackupConfig()">Save Backup Config</button>
+          <button type="button" class="btn btn-start" style="flex:1; font-size:0.78rem;" onclick="runBackupNow()">Backup Now</button>
+        </div>
+        <div id="backupStatusMsg" class="backup-status-msg"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Manual Session Modal -->
+  <dialog id="manualModal">
+    <div class="modal-header">
+      <h3>Log Past Session</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('manualModal').close()" aria-label="Close">✕</button>
+    </div>
+    <div class="form-group">
+      <label for="manName">Task Name (Project: Task)</label>
+      <input type="text" id="manName" list="knownTasksDatalist" placeholder="e.g. Website: Landing Page" autocomplete="off">
+    </div>
+    <div class="stats-grid" style="margin-bottom:0;">
+      <div class="form-group">
+        <label for="manMins">Duration (min)</label>
+        <input type="number" id="manMins" min="1" placeholder="30" oninput="syncModalTimesFromDuration('man')">
+      </div>
+      <div class="form-group">
+        <label for="manDate">Date</label>
+        <input type="date" id="manDate">
+      </div>
+    </div>
+    <div class="preset-chips-row">
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 15, false)">15m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 30, false)">30m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 45, false)">45m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 60, false)">1h</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 120, false)">2h</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('manMins', 15, true)">+15m</button>
+    </div>
+    <div class="stats-grid" style="margin-bottom:0;">
+      <div class="form-group">
+        <label for="manStartTime">Start Time</label>
+        <input type="time" id="manStartTime" oninput="syncModalDurationFromTimes('man')">
+      </div>
+      <div class="form-group">
+        <label for="manEndTime">End Time</label>
+        <input type="time" id="manEndTime" oninput="syncModalDurationFromTimes('man')">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="manRate">Hourly Rate ($/hr)</label>
+      <input type="number" id="manRate" min="0" step="0.5" placeholder="25">
+    </div>
+    <div class="form-group">
+      <label for="manNotes">Notes (Optional)</label>
+      <input type="text" id="manNotes" placeholder="What did you work on?">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-subtle-modal" onclick="document.getElementById('manualModal').close()">Cancel</button>
+      <button class="btn btn-start" onclick="saveManual()">Add Session</button>
+    </div>
+  </dialog>
+
+  <!-- Edit Session Modal -->
+  <dialog id="editModal">
+    <div class="modal-header">
+      <h3>Edit Session</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('editModal').close()" aria-label="Close">✕</button>
+    </div>
+    <input type="hidden" id="editId">
+    <div class="form-group">
+      <label for="editName">Task Name (Project: Task)</label>
+      <input type="text" id="editName" list="knownTasksDatalist" autocomplete="off">
+    </div>
+    <div class="stats-grid" style="margin-bottom:0;">
+      <div class="form-group">
+        <label for="editMins">Duration (min)</label>
+        <input type="number" id="editMins" min="1" oninput="syncModalTimesFromDuration('edit')">
+      </div>
+      <div class="form-group">
+        <label for="editDate">Date</label>
+        <input type="date" id="editDate">
+      </div>
+    </div>
+    <div class="preset-chips-row">
+      <button type="button" class="preset-chip" onclick="setModalDuration('editMins', 15, false)">15m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('editMins', 30, false)">30m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('editMins', 60, false)">1h</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('editMins', -15, true)">−15m</button>
+      <button type="button" class="preset-chip" onclick="setModalDuration('editMins', 15, true)">+15m</button>
+    </div>
+    <div class="stats-grid" style="margin-bottom:0;">
+      <div class="form-group">
+        <label for="editStartTime">Start Time</label>
+        <input type="time" id="editStartTime" oninput="syncModalDurationFromTimes('edit')">
+      </div>
+      <div class="form-group">
+        <label for="editEndTime">End Time</label>
+        <input type="time" id="editEndTime" oninput="syncModalDurationFromTimes('edit')">
+      </div>
+    </div>
+    <div class="form-group">
+      <label for="editRate">Hourly Rate ($/hr)</label>
+      <input type="number" id="editRate" min="0" step="0.5" placeholder="25">
+    </div>
+    <div class="form-group">
+      <label for="editNotes">Notes</label>
+      <input type="text" id="editNotes" placeholder="Session notes...">
+    </div>
+    <label class="checkbox-label">
+      <input type="checkbox" id="editReported" class="session-checkbox">
+      <span>Marked as reported</span>
+    </label>
+
+    <!-- Split Session Accordion -->
+    <details id="splitSessionDetails" class="split-details">
+      <summary>Split part of this session into another task</summary>
+      <div class="split-body">
+        <div class="form-group" style="margin-bottom:8px;">
+          <label for="splitMins">Minutes to split off</label>
+          <input type="number" id="splitMins" min="1" placeholder="15">
+        </div>
+        <div class="form-group" style="margin-bottom:8px;">
+          <label for="splitTaskName">New Task Name</label>
+          <input type="text" id="splitTaskName" list="knownTasksDatalist" placeholder="Project: Other Task" autocomplete="off">
+        </div>
+        <button type="button" class="btn btn-secondary btn-full" onclick="splitCurrentSession()">Split Session</button>
+      </div>
+    </details>
+
+    <div class="modal-actions">
+      <button class="btn btn-subtle-modal" onclick="document.getElementById('editModal').close()">Cancel</button>
+      <button class="btn btn-start" onclick="saveEdit()">Save Changes</button>
+    </div>
+  </dialog>
+
+  <!-- Bulk Rename / Merge Project or Task Modal -->
+  <dialog id="renameModal">
+    <div class="modal-header">
+      <h3 id="renameModalTitle">Rename</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('renameModal').close()" aria-label="Close">✕</button>
+    </div>
+    <input type="hidden" id="renameMode">
+    <input type="hidden" id="renameOldName">
+    <div class="form-group">
+      <label id="renameInputLabel" for="renameNewName">New Name (enter an existing name to merge)</label>
+      <input type="text" id="renameNewName" list="knownTasksDatalist" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-subtle-modal" onclick="document.getElementById('renameModal').close()">Cancel</button>
+      <button class="btn btn-start" onclick="saveBulkRename()">Rename &amp; Merge</button>
+    </div>
+  </dialog>
+
+  
+
+  <script src="app.js?v=40" defer></script>
+</body>
+</html>

@@ -1,0 +1,1285 @@
+const crypto = require('crypto');
+const express = require('express');
+const fs = require('fs');
+const https = require('https');
+const path = require('path');
+
+const APP_VERSION = '2.0.0';
+const CONFIG_FILE = path.join(__dirname, 'config.json');
+
+function loadRuntimeConfig() {
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {
+    console.warn('Config read warning:', e.message);
+  }
+  return {};
+}
+
+function saveRuntimeConfig(patch) {
+  const cur = loadRuntimeConfig();
+  const next = { ...cur, ...patch };
+  const tmp = CONFIG_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.renameSync(tmp, CONFIG_FILE);
+  return next;
+}
+
+const initialCfg = loadRuntimeConfig();
+const app = express();
+const PORT = Number(process.env.PORT || initialCfg.port || 1234);
+const HOST = process.env.HOST || initialCfg.host || (initialCfg.lanAccess ? '0.0.0.0' : '127.0.0.1');
+const DB_FILE = process.env.WT_DB_FILE ? path.resolve(process.env.WT_DB_FILE) : path.join(__dirname, 'db.json');
+const MAX_BACKUPS = Number(process.env.WT_MAX_BACKUPS || 30);
+
+function getBackupDir() {
+  const cfg = loadRuntimeConfig();
+  const custom = (process.env.WT_BACKUP_DIR || cfg.backupDir || '').trim();
+  if (custom) return path.resolve(custom);
+  return path.join(__dirname, 'backups');
+}
+
+function getAutoBackupPassword() {
+  const cfg = loadRuntimeConfig();
+  return String(process.env.WT_BACKUP_PASSWORD || cfg.backupPassword || '');
+}
+
+const SUPPORTED_CURRENCIES = ['EGP', 'EUR', 'GBP', 'SAR', 'AED', 'CAD', 'AUD', 'INR', 'TRY', 'BRL', 'JPY', 'CHF'];
+
+function encryptPayload(plaintextObj, password) {
+  const pwd = String(password || '');
+  if (pwd.length < 8) throw new Error('Encryption password must be at least 8 characters');
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(pwd, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const jsonBuf = Buffer.from(JSON.stringify(plaintextObj, null, 2), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(jsonBuf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    format: 'wtbak',
+    version: 1,
+    kdf: 'scrypt',
+    kdfParams: { N: 32768, r: 8, p: 1, keylen: 32 },
+    cipher: 'aes-256-gcm',
+    createdAt: new Date().toISOString(),
+    salt: salt.toString('base64'),
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64')
+  };
+}
+
+function decryptPayload(envelope, password) {
+  const pwd = String(password || '');
+  if (!pwd) throw new Error('Password is required to decrypt this backup');
+  if (!envelope || envelope.format !== 'wtbak' || envelope.cipher !== 'aes-256-gcm') {
+    throw new Error('Invalid encrypted backup format');
+  }
+  const p = envelope.kdfParams || { N: 32768, r: 8, p: 1, keylen: 32 };
+  const salt = Buffer.from(envelope.salt, 'base64');
+  const iv = Buffer.from(envelope.iv, 'base64');
+  const tag = Buffer.from(envelope.tag, 'base64');
+  const data = Buffer.from(envelope.data, 'base64');
+  const key = crypto.scryptSync(pwd, salt, p.keylen || 32, { N: p.N || 32768, r: p.r || 8, p: p.p || 1, maxmem: 128 * 1024 * 1024 });
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  let decrypted;
+  try {
+    decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch (e) {
+    throw new Error('Incorrect password or corrupted backup file');
+  }
+  return JSON.parse(decrypted);
+}
+
+app.use(express.json({ limit: '15mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const DEFAULT_SETTINGS = {
+  pomoWork: 40,
+  pomoRest: 10,
+  dailyTargetMins: 120,
+  pomoAutoCycle: false,
+  goalMode: 'money',
+  dailyMoneyTarget: 50,
+  planMonthlyUsd: 1000,
+  planDailyMins: 120,
+  planWorkdaysPerWeek: 5,
+  displayCurrency: 'usd',
+  secondaryCurrency: 'EGP',
+  fxMode: 'session',
+  usdToEgp: 50,
+  liveUsdToEgp: 50,
+  streakMinMins: 120,
+  timerSide: 'right',
+  forceMobileLayout: false,
+  showTimeline: false,
+  showHeatmap: true,
+  showStatsBar: true,
+  showReporting: true
+};
+
+function todayDateStr(ms) {
+  const d = ms ? new Date(ms) : new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function defaultPomo() {
+  return {
+    state: 'idle',
+    endTime: 0,
+    lastNagTime: 0,
+    completedToday: 0,
+    completedDate: todayDateStr()
+  };
+}
+
+let cachedState = null;
+let lastBackupDate = '';
+const sseClients = new Set();
+
+function emptyState() {
+  return {
+    active: null,
+    logs: [],
+    fxHistory: {},
+    settings: { ...DEFAULT_SETTINGS },
+    pomo: defaultPomo()
+  };
+}
+
+function normalizeState(parsed) {
+  const logs = Array.isArray(parsed?.logs) ? parsed.logs : [];
+  const rawSettings = parsed?.settings || {};
+  const settings = { ...DEFAULT_SETTINGS, ...rawSettings };
+  // Seamless migration from v1 db.json
+  if (rawSettings.displayCurrency === 'egp_usd') settings.displayCurrency = 'dual';
+  else if (rawSettings.displayCurrency === 'egp') settings.displayCurrency = 'local';
+  if (!rawSettings.secondaryCurrency && (rawSettings.displayCurrency === 'egp_usd' || rawSettings.displayCurrency === 'egp' || Number(rawSettings.usdToEgp) > 10)) {
+    settings.secondaryCurrency = 'EGP';
+  }
+  if (!SUPPORTED_CURRENCIES.includes(String(settings.secondaryCurrency || '').toUpperCase())) {
+    settings.secondaryCurrency = 'EGP';
+  } else {
+    settings.secondaryCurrency = String(settings.secondaryCurrency).toUpperCase();
+  }
+  const fxHistory = (parsed?.fxHistory && typeof parsed.fxHistory === 'object') ? parsed.fxHistory : {};
+  const pomo = { ...defaultPomo(), ...(parsed?.pomo || {}) };
+  const today = todayDateStr();
+  if (pomo.completedDate !== today) {
+    pomo.completedDate = today;
+    pomo.completedToday = 0;
+  }
+
+  logs.forEach(log => {
+    if (typeof log.reported !== 'boolean') log.reported = false;
+    if (typeof log.notes !== 'string') log.notes = '';
+    if (typeof log.rate !== 'number' || isNaN(log.rate)) log.rate = 0;
+    if (typeof log.fxRate === 'number' && (isNaN(log.fxRate) || log.fxRate <= 0)) delete log.fxRate;
+    if (typeof log.duration !== 'number' || isNaN(log.duration)) {
+      log.duration = Math.max(0, (log.endTime || 0) - (log.startTime || 0));
+    }
+  });
+
+  return {
+    active: parsed?.active || null,
+    logs,
+    fxHistory,
+    settings,
+    pomo
+  };
+}
+
+function readData() {
+  if (cachedState) {
+    const today = todayDateStr();
+    if (cachedState.pomo && cachedState.pomo.completedDate !== today) {
+      cachedState.pomo.completedDate = today;
+      cachedState.pomo.completedToday = 0;
+    }
+    return cachedState;
+  }
+  if (!fs.existsSync(DB_FILE)) {
+    cachedState = emptyState();
+    return cachedState;
+  }
+  try {
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    cachedState = normalizeState(JSON.parse(raw));
+    return cachedState;
+  } catch (e) {
+    console.error('Error reading db.json:', e.message);
+    cachedState = emptyState();
+    return cachedState;
+  }
+}
+
+function getEffectiveSnapshotFx(data) {
+  const today = todayDateStr();
+  if (data.fxHistory && Number(data.fxHistory[today]) > 0) return Number(data.fxHistory[today]);
+  if (Number(data.settings?.liveUsdToEgp) > 0) return Number(data.settings.liveUsdToEgp);
+  return Number(data.settings?.usdToEgp) || 50;
+}
+
+function fetchJsonHttps(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { timeout: 6000 }, res => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      let raw = '';
+      res.on('data', c => (raw += c));
+      res.on('end', () => {
+        try { resolve(JSON.parse(raw)); } catch (e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+  });
+}
+
+async function refreshLiveFx(targetCodeOverride) {
+  const data = readData();
+  const code = String(targetCodeOverride || data.settings?.secondaryCurrency || 'EGP').toUpperCase();
+  const codeLower = code.toLowerCase();
+  let liveRate = 0;
+  try {
+    const j1 = await fetchJsonHttps('https://open.er-api.com/v6/latest/USD');
+    if (j1 && j1.rates && Number(j1.rates[code]) > 0) {
+      liveRate = Math.round(Number(j1.rates[code]) * 1000) / 1000;
+    }
+  } catch (e) {}
+  if (!liveRate) {
+    try {
+      const j2 = await fetchJsonHttps('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json');
+      if (j2 && j2.usd && Number(j2.usd[codeLower]) > 0) {
+        liveRate = Math.round(Number(j2.usd[codeLower]) * 1000) / 1000;
+      }
+    } catch (e) {}
+  }
+  if (liveRate > 0) {
+    const today = todayDateStr();
+    if (!data.fxHistory) data.fxHistory = {};
+    data.fxHistory[today] = liveRate;
+    data.settings.liveUsdToEgp = liveRate;
+    const keys = Object.keys(data.fxHistory).sort();
+    if (keys.length > 400) {
+      keys.slice(0, keys.length - 400).forEach(k => delete data.fxHistory[k]);
+    }
+    saveData(data, true);
+    return liveRate;
+  }
+  return null;
+}
+const refreshLiveUsdToEgp = refreshLiveFx;
+
+setTimeout(() => { refreshLiveUsdToEgp().catch(() => {}); }, 2500);
+setInterval(() => { refreshLiveUsdToEgp().catch(() => {}); }, 6 * 3600 * 1000);
+
+function pruneOldBackups(dir) {
+  try {
+    const bDir = dir || getBackupDir();
+    if (!fs.existsSync(bDir)) return;
+    const files = fs
+      .readdirSync(bDir)
+      .filter(f => f.startsWith('db_backup_') && (f.endsWith('.json') || f.endsWith('.wtbak')))
+      .sort();
+    if (files.length > MAX_BACKUPS) {
+      files.slice(0, files.length - MAX_BACKUPS).forEach(f => {
+        try { fs.unlinkSync(path.join(bDir, f)); } catch (e) {}
+      });
+    }
+  } catch (e) {}
+}
+
+function writeBackupSnapshot(data, prefix = 'db_backup', forceName = '') {
+  const bDir = getBackupDir();
+  if (!fs.existsSync(bDir)) fs.mkdirSync(bDir, { recursive: true });
+  const pwd = getAutoBackupPassword();
+  const stamp = forceName || todayDateStr();
+  if (pwd && pwd.length >= 8) {
+    const outPath = path.join(bDir, `${prefix}_${stamp}.wtbak`);
+    const envelope = encryptPayload(data, pwd);
+    fs.writeFileSync(outPath, JSON.stringify(envelope, null, 2));
+    pruneOldBackups(bDir);
+    return { path: outPath, encrypted: true };
+  } else {
+    const outPath = path.join(bDir, `${prefix}_${stamp}.json`);
+    fs.writeFileSync(outPath, JSON.stringify(data, null, 2));
+    pruneOldBackups(bDir);
+    return { path: outPath, encrypted: false };
+  }
+}
+
+function broadcastState(data, metaOnly = false) {
+  if (sseClients.size === 0) return;
+  const payload = `data: ${JSON.stringify({ ...data, _metaOnly: metaOnly })}\n\n`;
+  sseClients.forEach(client => {
+    try { client.write(payload); } catch (e) { sseClients.delete(client); }
+  });
+}
+
+function saveData(data, metaOnly = false) {
+  cachedState = data;
+  try {
+    const tmpFile = DB_FILE + '.tmp';
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
+    fs.renameSync(tmpFile, DB_FILE);
+
+    const today = todayDateStr();
+    if (lastBackupDate !== today) {
+      const bDir = getBackupDir();
+      const pwd = getAutoBackupPassword();
+      const ext = (pwd && pwd.length >= 8) ? 'wtbak' : 'json';
+      const backupPath = path.join(bDir, `db_backup_${today}.${ext}`);
+      if (!fs.existsSync(backupPath)) {
+        writeBackupSnapshot(data, 'db_backup', today);
+      }
+      lastBackupDate = today;
+    }
+  } catch (err) {
+    console.warn('Persist warning:', err.message);
+  }
+  broadcastState(data, metaOnly);
+}
+
+function getBaseTaskName(name) {
+  if (!name) return 'Task';
+  const str = String(name).trim();
+  const lastSpace = str.lastIndexOf(' ');
+  if (lastSpace !== -1) {
+    const lastPart = str.slice(lastSpace + 1).replace(/[\(\)#\-]/g, '');
+    if (/^\d+$/.test(lastPart)) {
+      let base = str.slice(0, lastSpace).trim();
+      while (base.endsWith('-') || base.endsWith('#') || base.endsWith(':') || base.endsWith('_')) {
+        base = base.slice(0, -1).trim();
+      }
+      if (base.length > 0) return base;
+    }
+  }
+  return str;
+}
+
+function getElapsedMs(active, now) {
+  if (!active) return 0;
+  const pausedTotal =
+    (active.pausedMs || 0) + (active.isPaused ? Math.max(0, now - active.pauseStart) : 0);
+  const liveSegment = Math.max(0, now - active.startTime - pausedTotal);
+  return Math.max(0, liveSegment + (active.priorDuration || 0));
+}
+
+function isSameLocalDay(msA, msB) {
+  const a = new Date(msA);
+  const b = new Date(msB);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+function getOverlapMsForDayServer(startTime, endTime, duration, targetDayDate) {
+  if (!duration || duration <= 0) return 0;
+  const dayStart = new Date(
+    targetDayDate.getFullYear(),
+    targetDayDate.getMonth(),
+    targetDayDate.getDate(),
+    0, 0, 0, 0
+  ).getTime();
+  const dayEnd = dayStart + 86400000;
+  const s = Number(startTime) || 0;
+  const e = Number(endTime) || s + duration;
+  if (s >= dayStart && e <= dayEnd) return duration;
+  if (e <= dayStart || s >= dayEnd) return 0;
+  const overlapSpan = Math.max(0, Math.min(e, dayEnd) - maxNum(s, dayStart));
+  const totalSpan = Math.max(1, e - s);
+  const ratio = Math.min(1, duration / totalSpan);
+  return Math.round(overlapSpan * ratio);
+}
+function maxNum(a, b) { return a > b ? a : b; }
+
+function formatTextDurationServer(ms) {
+  const totalMin = Math.floor(Math.max(0, ms) / 60000);
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return `${hours}h ${mins}m`;
+}
+
+function formatHMSServer(ms) {
+  const totalSec = Math.floor(Math.max(0, ms) / 1000);
+  const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
+function finalizeActiveSession(data, endTime, notesOverride) {
+  if (!data.active) return;
+  const totalDuration = getElapsedMs(data.active, endTime);
+  const effectiveStart = data.active.originalStartTime || data.active.startTime;
+  const notes = notesOverride !== undefined ? notesOverride : data.active.notes || '';
+  const taskName = data.active.taskName;
+  const rate = Math.max(0, Number(data.active.rate) || 0);
+  const fxRate = Number(data.active.fxRate) > 0 ? Number(data.active.fxRate) : getEffectiveSnapshotFx(data);
+  const baseId = data.active.id || endTime;
+
+  if (!isSameLocalDay(effectiveStart, endTime) && endTime > effectiveStart && totalDuration > 0) {
+    const rawSpan = endTime - effectiveStart;
+    const ratio = Math.min(1, totalDuration / rawSpan);
+    let cursor = effectiveStart;
+    let idOffset = 0;
+
+    while (cursor < endTime) {
+      const d = new Date(cursor);
+      const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
+      const segEnd = Math.min(endTime, nextMidnight);
+      const segDuration = Math.max(1000, Math.round((segEnd - cursor) * ratio));
+      const dayKey = todayDateStr(cursor);
+      const segFx = Number(data.fxHistory?.[dayKey]) > 0 ? Number(data.fxHistory[dayKey]) : fxRate;
+
+      data.logs.unshift({
+        id: baseId + idOffset,
+        taskName,
+        startTime: cursor,
+        endTime: segEnd - 1,
+        duration: segDuration,
+        notes,
+        rate,
+        fxRate: segFx,
+        reported: false
+      });
+
+      cursor = nextMidnight;
+      idOffset += 1;
+    }
+    data.logs.sort((a, b) => b.endTime - a.endTime);
+  } else {
+    data.logs.unshift({
+      id: baseId,
+      taskName,
+      startTime: effectiveStart,
+      endTime,
+      duration: totalDuration,
+      notes,
+      rate,
+      fxRate,
+      reported: false
+    });
+  }
+
+  data.active = null;
+}
+
+app.get('/api/events', (req, res) => {
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  res.write(`data: ${JSON.stringify(readData())}\n\n`);
+  sseClients.add(res);
+
+  const heartbeat = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch (e) { clearInterval(heartbeat); sseClients.delete(res); }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseClients.delete(res);
+  });
+});
+
+app.get('/api/state', (req, res) => {
+  res.json(readData());
+});
+
+app.post('/api/fx-refresh', async (req, res) => {
+  const code = req.body?.currency ? String(req.body.currency).toUpperCase() : null;
+  if (code && SUPPORTED_CURRENCIES.includes(code)) {
+    const d = readData();
+    d.settings.secondaryCurrency = code;
+    saveData(d, true);
+  }
+  const live = await refreshLiveFx(code);
+  res.json({ ok: Boolean(live), liveRate: live, state: readData() });
+});
+
+app.get('/api/status', (req, res) => {
+  const data = readData();
+  const now = Date.now();
+  const todayDate = new Date(now);
+  let todayMs = 0;
+
+  data.logs.forEach(l => {
+    todayMs += getOverlapMsForDayServer(l.startTime, l.endTime, l.duration, todayDate);
+  });
+
+  let statusLine = '';
+  if (data.active) {
+    const elapsed = getElapsedMs(data.active, now);
+    const effStart = data.active.originalStartTime || data.active.startTime;
+    todayMs += getOverlapMsForDayServer(effStart, now, elapsed, todayDate);
+    const icon = data.active.isPaused ? '⏸' : '▶';
+    const pausedSuffix = data.active.isPaused ? ' [PAUSED]' : '';
+    statusLine = `${icon} ${data.active.taskName} (${formatHMSServer(elapsed)}${pausedSuffix}) | Today: ${formatTextDurationServer(todayMs)}`;
+  } else {
+    statusLine = `⏹ Idle | Today: ${formatTextDurationServer(todayMs)}`;
+  }
+
+  if (req.query.format === 'json') {
+    const elapsedNow = data.active ? getElapsedMs(data.active, now) : 0;
+    const rawTask = data.active ? String(data.active.taskName || 'Task').trim() : '';
+    const shortTask = rawTask ? rawTask.split(':')[0].trim().slice(0, 16) : '—';
+    return res.json({
+      status: data.active ? (data.active.isPaused ? 'paused' : 'running') : 'idle',
+      taskName: data.active ? data.active.taskName : null,
+      elapsedMs: elapsedNow,
+      todayMs,
+      text: statusLine,
+      stateLabel: data.active ? (data.active.isPaused ? 'Paused' : 'Running') : 'Idle',
+      taskLabel: shortTask,
+      sessionLabel: data.active ? formatTextDurationServer(elapsedNow) : '—',
+      todayLabel: formatTextDurationServer(todayMs)
+    });
+  }
+
+  res.set('Content-Type', 'text/plain; charset=utf-8');
+  res.send(statusLine + '\n');
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    ok: true,
+    version: APP_VERSION,
+    backupDir: getBackupDir(),
+    autoEncrypt: getAutoBackupPassword().length >= 8
+  });
+});
+
+app.post('/api/toggle', (req, res) => {
+  const data = readData();
+  const now = Date.now();
+  const action = req.query.action || req.body?.action || 'toggle';
+
+  if (!data.active) {
+    const fallbackTask = data.logs[0]?.taskName || 'Task';
+    const fallbackRate = Number(data.logs[0]?.rate) > 0 ? Number(data.logs[0].rate) : 25;
+    const taskName =
+      req.body?.taskName && String(req.body.taskName).trim()
+        ? String(req.body.taskName).trim()
+        : fallbackTask;
+    data.active = {
+      taskName,
+      startTime: now,
+      pausedMs: 0,
+      isPaused: false,
+      pauseStart: null,
+      priorDuration: 0,
+      notes: '',
+      limitMins: 0,
+      rate: fallbackRate,
+      fxRate: getEffectiveSnapshotFx(data),
+      id: now
+    };
+    saveData(data);
+    return res.json(data);
+  }
+
+  if (action === 'stop') {
+    finalizeActiveSession(data, now);
+    if (data.pomo.state === 'work' || data.pomo.state === 'nagWork') {
+      data.pomo.state = 'idle';
+      data.pomo.endTime = 0;
+    }
+    saveData(data);
+    return res.json(data);
+  }
+
+  if (data.active.isPaused) {
+    data.active.pausedMs = (data.active.pausedMs || 0) + Math.max(0, now - data.active.pauseStart);
+    data.active.isPaused = false;
+    data.active.pauseStart = null;
+  } else {
+    data.active.isPaused = true;
+    data.active.pauseStart = now;
+  }
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/settings', (req, res) => {
+  const data = readData();
+  const {
+    pomoWork, pomoRest, dailyTargetMins, pomoAutoCycle,
+    goalMode, dailyMoneyTarget, planMonthlyUsd, planDailyMins, planWorkdaysPerWeek,
+    displayCurrency, secondaryCurrency, fxMode, usdToEgp, streakMinMins,
+    timerSide, forceMobileLayout, showTimeline, showHeatmap, showGoalBar, showPomodoro, showQuickTasks, showStatsBar, showReporting
+  } = req.body || {};
+  if (typeof pomoWork === 'number' && pomoWork > 0) data.settings.pomoWork = pomoWork;
+  if (typeof pomoRest === 'number' && pomoRest > 0) data.settings.pomoRest = pomoRest;
+  if (typeof dailyTargetMins === 'number' && dailyTargetMins >= 0) data.settings.dailyTargetMins = dailyTargetMins;
+  if (typeof pomoAutoCycle === 'boolean') data.settings.pomoAutoCycle = pomoAutoCycle;
+  if (goalMode === 'money' || goalMode === 'hours') data.settings.goalMode = goalMode;
+  if (typeof dailyMoneyTarget === 'number' && dailyMoneyTarget >= 0) data.settings.dailyMoneyTarget = dailyMoneyTarget;
+  if (typeof planMonthlyUsd === 'number' && planMonthlyUsd > 0) data.settings.planMonthlyUsd = planMonthlyUsd;
+  if (typeof planDailyMins === 'number' && planDailyMins >= 15) data.settings.planDailyMins = planDailyMins;
+  if (typeof planWorkdaysPerWeek === 'number' && planWorkdaysPerWeek >= 1 && planWorkdaysPerWeek <= 7) {
+    data.settings.planWorkdaysPerWeek = planWorkdaysPerWeek;
+  }
+  if (['dual', 'local', 'usd', 'egp_usd', 'egp'].includes(displayCurrency)) {
+    data.settings.displayCurrency = displayCurrency === 'egp_usd' ? 'dual' : (displayCurrency === 'egp' ? 'local' : displayCurrency);
+  }
+  if (secondaryCurrency && SUPPORTED_CURRENCIES.includes(String(secondaryCurrency).toUpperCase())) {
+    data.settings.secondaryCurrency = String(secondaryCurrency).toUpperCase();
+  }
+  if (typeof showReporting === 'boolean') data.settings.showReporting = showReporting;
+  if (['session', 'month_avg', 'manual'].includes(fxMode)) data.settings.fxMode = fxMode;
+  if (typeof usdToEgp === 'number' && usdToEgp > 0) data.settings.usdToEgp = usdToEgp;
+  if (typeof streakMinMins === 'number' && streakMinMins >= 1) data.settings.streakMinMins = streakMinMins;
+  if (timerSide === 'left' || timerSide === 'right') data.settings.timerSide = timerSide;
+  if (typeof forceMobileLayout === 'boolean') data.settings.forceMobileLayout = forceMobileLayout;
+  if (typeof showTimeline === 'boolean') data.settings.showTimeline = showTimeline;
+  if (typeof showHeatmap === 'boolean') data.settings.showHeatmap = showHeatmap;
+  if (typeof showGoalBar === 'boolean') data.settings.showGoalBar = showGoalBar;
+  if (typeof showPomodoro === 'boolean') data.settings.showPomodoro = showPomodoro;
+  if (typeof showQuickTasks === 'boolean') data.settings.showQuickTasks = showQuickTasks;
+  if (typeof showStatsBar === 'boolean') data.settings.showStatsBar = showStatsBar;
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/pomo', (req, res) => {
+  const data = readData();
+  const { state, endTime, lastNagTime, incrementCompleted } = req.body || {};
+  const today = todayDateStr();
+  if (data.pomo.completedDate !== today) {
+    data.pomo.completedDate = today;
+    data.pomo.completedToday = 0;
+  }
+  if (typeof state === 'string') data.pomo.state = state;
+  if (typeof endTime === 'number') data.pomo.endTime = endTime;
+  if (typeof lastNagTime === 'number') data.pomo.lastNagTime = lastNagTime;
+  if (incrementCompleted) data.pomo.completedToday = (data.pomo.completedToday || 0) + 1;
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/start', (req, res) => {
+  const { taskName, clientId, timestamp, notes, limitMins, rate } = req.body || {};
+  const data = readData();
+  const now = timestamp || Date.now();
+
+  if (data.active) finalizeActiveSession(data, now);
+
+  data.active = {
+    taskName: taskName && String(taskName).trim() ? String(taskName).trim() : 'Task',
+    startTime: now,
+    pausedMs: 0,
+    isPaused: false,
+    pauseStart: null,
+    priorDuration: 0,
+    notes: notes ? String(notes) : '',
+    limitMins: typeof limitMins === 'number' && limitMins > 0 ? limitMins : 0,
+    rate: typeof rate === 'number' && rate >= 0 ? rate : 0,
+    fxRate: getEffectiveSnapshotFx(data),
+    id: Number.isSafeInteger(clientId) ? clientId : now + 1
+  };
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/discard', (req, res) => {
+  const data = readData();
+  if (!data.active) return res.status(400).json({ error: 'No timer running' });
+  data.active = null;
+  if (data.pomo.state === 'work' || data.pomo.state === 'nagWork') {
+    data.pomo.state = 'idle';
+    data.pomo.endTime = 0;
+  }
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/restore-active', (req, res) => {
+  const data = readData();
+  if (req.body && req.body.active && !data.active) {
+    data.active = req.body.active;
+    saveData(data, true);
+  }
+  res.json(data);
+});
+
+app.post('/api/active-notes', (req, res) => {
+  const data = readData();
+  if (data.active) {
+    if (typeof req.body.notes === 'string') data.active.notes = req.body.notes;
+    if (typeof req.body.taskName === 'string' && req.body.taskName.trim()) {
+      data.active.taskName = req.body.taskName.trim();
+    }
+    if (typeof req.body.limitMins === 'number' && req.body.limitMins >= 0) {
+      data.active.limitMins = req.body.limitMins;
+    }
+    if (typeof req.body.rate === 'number' && !isNaN(req.body.rate) && req.body.rate >= 0) {
+      data.active.rate = req.body.rate;
+    }
+    saveData(data, true);
+  }
+  res.json(data);
+});
+
+app.post('/api/continue', (req, res) => {
+  const { logId, timestamp } = req.body || {};
+  const parsedId = parseInt(logId, 10);
+  const data = readData();
+  const now = timestamp || Date.now();
+
+  const log = data.logs.find(l => l.id === parsedId);
+  if (!log) return res.status(404).json({ error: 'Session not found' });
+
+  if (data.active) finalizeActiveSession(data, now);
+
+  const isFromToday = isSameLocalDay(log.startTime, now) && isSameLocalDay(log.endTime, now);
+  if (isFromToday) {
+    data.logs = data.logs.filter(l => l.id !== parsedId);
+    data.active = {
+      taskName: log.taskName,
+      startTime: now,
+      pausedMs: 0,
+      isPaused: false,
+      pauseStart: null,
+      priorDuration: log.duration || 0,
+      originalStartTime: log.originalStartTime || log.startTime,
+      notes: log.notes || '',
+      limitMins: 0,
+      rate: Number(log.rate) || 0,
+      fxRate: Number(log.fxRate) > 0 ? Number(log.fxRate) : getEffectiveSnapshotFx(data),
+      id: log.id
+    };
+  } else {
+    data.active = {
+      taskName: log.taskName,
+      startTime: now,
+      pausedMs: 0,
+      isPaused: false,
+      pauseStart: null,
+      priorDuration: 0,
+      notes: log.notes || '',
+      limitMins: 0,
+      rate: Number(log.rate) || 0,
+      fxRate: getEffectiveSnapshotFx(data),
+      id: now + 1
+    };
+  }
+
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/pause', (req, res) => {
+  const { timestamp, notes, taskName } = req.body || {};
+  const data = readData();
+  if (!data.active) return res.status(400).json({ error: 'No timer running' });
+  if (data.active.isPaused) return res.status(400).json({ error: 'Timer already paused' });
+  data.active.isPaused = true;
+  data.active.pauseStart = timestamp || Date.now();
+  if (notes !== undefined) data.active.notes = notes;
+  if (typeof taskName === 'string' && taskName.trim()) data.active.taskName = taskName.trim();
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/resume', (req, res) => {
+  const { timestamp, notes, taskName } = req.body || {};
+  const data = readData();
+  if (!data.active) return res.status(400).json({ error: 'No timer running' });
+  if (!data.active.isPaused) return res.status(400).json({ error: 'Timer is not paused' });
+  const now = timestamp || Date.now();
+  data.active.pausedMs = (data.active.pausedMs || 0) + Math.max(0, now - data.active.pauseStart);
+  data.active.isPaused = false;
+  data.active.pauseStart = null;
+  if (notes !== undefined) data.active.notes = notes;
+  if (typeof taskName === 'string' && taskName.trim()) data.active.taskName = taskName.trim();
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/stop', (req, res) => {
+  const { timestamp, notes, taskName } = req.body || {};
+  const data = readData();
+  if (!data.active) return res.status(400).json({ error: 'No timer running' });
+  if (typeof taskName === 'string' && taskName.trim()) data.active.taskName = taskName.trim();
+  const endTime = timestamp || Date.now();
+  finalizeActiveSession(data, endTime, notes);
+  if (data.pomo.state === 'work' || data.pomo.state === 'nagWork') {
+    data.pomo.state = 'idle';
+    data.pomo.endTime = 0;
+  }
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/adjust', (req, res) => {
+  const data = readData();
+  if (!data.active) return res.status(400).json({ error: 'No timer running' });
+  const now = req.body.timestamp || Date.now();
+  const deltaMs = Number(req.body.deltaMs) || 0;
+  const currentElapsed = getElapsedMs(data.active, now);
+  const effectiveDelta = Math.max(-currentElapsed, deltaMs);
+  data.active.priorDuration = (data.active.priorDuration || 0) + effectiveDelta;
+  saveData(data, true);
+  res.json(data);
+});
+
+app.post('/api/logs/manual', (req, res) => {
+  const data = readData();
+  const body = req.body || {};
+
+  if (Array.isArray(body.logs)) {
+    const incomingIds = new Set(body.logs.map(l => l.id));
+    data.logs = data.logs.filter(l => !incomingIds.has(l.id));
+    data.logs.push(...body.logs);
+    data.logs.sort((a, b) => b.endTime - a.endTime);
+    saveData(data);
+    return res.json(data);
+  }
+
+  const duration = Math.max(0, Number(body.duration) || 0);
+  const endTime = Number(body.endTime) || Date.now();
+  const startTime = Number(body.startTime) || endTime - duration;
+  const id = Number.isSafeInteger(body.id) ? body.id : Date.now();
+  const dayKey = todayDateStr(startTime);
+  const fxRate = Number(body.fxRate) > 0
+    ? Number(body.fxRate)
+    : (Number(data.fxHistory?.[dayKey]) > 0 ? Number(data.fxHistory[dayKey]) : getEffectiveSnapshotFx(data));
+
+  data.logs = data.logs.filter(l => l.id !== id);
+  data.logs.push({
+    id,
+    taskName: body.taskName && String(body.taskName).trim() ? String(body.taskName).trim() : 'Manual Task',
+    startTime,
+    endTime,
+    duration,
+    notes: typeof body.notes === 'string' ? body.notes : '',
+    rate: Math.max(0, Number(body.rate) || 0),
+    fxRate,
+    reported: Boolean(body.reported)
+  });
+  data.logs.sort((a, b) => b.endTime - a.endTime);
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/logs/replace', (req, res) => {
+  const data = readData();
+  if (req.body && Array.isArray(req.body.logs)) {
+    data.logs = req.body.logs;
+    data.logs.sort((a, b) => b.endTime - a.endTime);
+    saveData(data);
+  }
+  res.json(data);
+});
+
+app.post('/api/rename', (req, res) => {
+  const data = readData();
+  const { mode, oldName, newName } = req.body || {};
+  const cleanNew = String(newName || '').trim();
+  if (!oldName || !cleanNew) return res.status(400).json({ error: 'Name required' });
+
+  if (mode === 'project') {
+    data.logs.forEach(l => {
+      const taskStr = String(l.taskName || '');
+      if (taskStr.includes(':')) {
+        const proj = taskStr.split(':')[0].trim();
+        const sub = taskStr.substring(taskStr.indexOf(':') + 1).trim();
+        if (proj === oldName) l.taskName = sub ? `${cleanNew}: ${sub}` : cleanNew;
+      } else {
+        const proj = getBaseTaskName(taskStr);
+        if (proj === oldName) l.taskName = taskStr === oldName ? cleanNew : `${cleanNew}: ${taskStr}`;
+      }
+    });
+  } else if (mode === 'task') {
+    data.logs.forEach(l => {
+      if (l.taskName === oldName) l.taskName = cleanNew;
+    });
+  }
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/merge-task-sessions', (req, res) => {
+  const data = readData();
+  const { taskName, reported } = req.body || {};
+  const targetReported = Boolean(reported);
+
+  const matching = [];
+  const others = [];
+  data.logs.forEach(l => {
+    if (l.taskName === taskName && Boolean(l.reported) === targetReported) matching.push(l);
+    else others.push(l);
+  });
+  if (matching.length < 2) return res.json(data);
+
+  const byDay = {};
+  matching.forEach(l => {
+    const d = new Date(l.startTime);
+    const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    if (!byDay[key]) byDay[key] = [];
+    byDay[key].push(l);
+  });
+
+  const mergedLogs = [];
+  Object.values(byDay).forEach(daySessions => {
+    if (daySessions.length === 1) {
+      mergedLogs.push(daySessions[0]);
+    } else {
+      daySessions.sort((a, b) => a.startTime - b.startTime);
+      const totalDuration = daySessions.reduce((s, x) => s + x.duration, 0);
+      const minStart = daySessions[0].startTime;
+      const maxEnd = Math.max(...daySessions.map(x => x.endTime));
+      const combinedNotes = Array.from(new Set(daySessions.map(x => (x.notes || '').trim()).filter(Boolean))).join('; ');
+      const lastSess = daySessions[daySessions.length - 1];
+      mergedLogs.push({
+        id: lastSess.id,
+        taskName,
+        startTime: minStart,
+        endTime: maxEnd,
+        duration: totalDuration,
+        notes: combinedNotes,
+        rate: Number(lastSess.rate) || 0,
+        fxRate: Number(lastSess.fxRate) || getEffectiveSnapshotFx(data),
+        reported: targetReported
+      });
+    }
+  });
+
+  data.logs = [...others, ...mergedLogs].sort((a, b) => b.endTime - a.endTime);
+  saveData(data);
+  res.json(data);
+});
+
+app.put('/api/logs/:id', (req, res) => {
+  const data = readData();
+  const id = parseInt(req.params.id, 10);
+  const log = data.logs.find(l => l.id === id);
+  if (!log) return res.status(404).json({ error: 'Session not found' });
+
+  const { taskName, duration, notes, startTime, endTime, reported, rate } = req.body || {};
+  if (typeof rate === 'number' && !isNaN(rate) && rate >= 0) log.rate = rate;
+  if (typeof taskName === 'string' && taskName.trim()) log.taskName = taskName.trim();
+  if (typeof notes === 'string') log.notes = notes;
+  if (typeof reported === 'boolean') log.reported = reported;
+  if (typeof startTime === 'number' && !isNaN(startTime)) log.startTime = startTime;
+  if (typeof duration === 'number' && !isNaN(duration) && duration >= 0) {
+    log.duration = duration;
+    log.endTime = typeof endTime === 'number' && !isNaN(endTime) ? endTime : log.startTime + duration;
+  } else if (typeof endTime === 'number' && !isNaN(endTime)) {
+    log.endTime = endTime;
+  }
+
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/logs/:id/split', (req, res) => {
+  const data = readData();
+  const id = parseInt(req.params.id, 10);
+  const log = data.logs.find(l => l.id === id);
+  if (!log) return res.status(404).json({ error: 'Session not found' });
+
+  const splitMs = Math.max(60000, Number(req.body.splitMs) || 0);
+  if (splitMs >= log.duration) {
+    return res.status(400).json({ error: 'Split duration must be less than session duration' });
+  }
+
+  const newTaskName =
+    req.body.newTaskName && String(req.body.newTaskName).trim()
+      ? String(req.body.newTaskName).trim()
+      : log.taskName;
+  const newNotes = typeof req.body.newNotes === 'string' ? req.body.newNotes.trim() : '';
+
+  const originalEndTime = log.endTime;
+  const splitPoint = originalEndTime - splitMs;
+  log.duration -= splitMs;
+  log.endTime = splitPoint;
+
+  data.logs.unshift({
+    id: Date.now(),
+    taskName: newTaskName,
+    startTime: splitPoint,
+    endTime: originalEndTime,
+    duration: splitMs,
+    notes: newNotes,
+    rate: Number(log.rate) || 0,
+    fxRate: Number(log.fxRate) || getEffectiveSnapshotFx(data),
+    reported: false
+  });
+
+  data.logs.sort((a, b) => b.endTime - a.endTime);
+  saveData(data);
+  res.json(data);
+});
+
+app.delete('/api/logs/:id', (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const data = readData();
+  data.logs = data.logs.filter(log => log.id !== id);
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/logs/:id/report', (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const data = readData();
+  const log = data.logs.find(l => l.id === id);
+  if (!log) return res.status(404).json({ error: 'Session not found' });
+  log.reported = req.body && typeof req.body.reported === 'boolean' ? req.body.reported : !log.reported;
+  saveData(data);
+  res.json(data);
+});
+
+app.post('/api/report-task', (req, res) => {
+  const { taskName, projectName, reported } = req.body || {};
+  const targetState = typeof reported === 'boolean' ? reported : true;
+  const data = readData();
+  data.logs.forEach(l => {
+    if (projectName) {
+      const taskStr = String(l.taskName || '');
+      const proj = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
+      if (proj === projectName) l.reported = targetState;
+    } else if (l.taskName === taskName) {
+      l.reported = targetState;
+    }
+  });
+  saveData(data);
+  res.json(data);
+});
+
+app.delete('/api/projects/:taskName', (req, res) => {
+  const baseName = decodeURIComponent(req.params.taskName);
+  const reportedFilter = req.query.reported;
+  const data = readData();
+  data.logs = data.logs.filter(log => {
+    const taskStr = String(log.taskName || '');
+    const projName = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
+    if (projName !== baseName) return true;
+    if (reportedFilter === 'true') return !log.reported;
+    if (reportedFilter === 'false') return log.reported;
+    return false;
+  });
+  saveData(data);
+  res.json(data);
+});
+
+app.get('/api/backup', (req, res) => {
+  if (!fs.existsSync(DB_FILE)) saveData(emptyState());
+  res.download(DB_FILE, `work-tracker-backup-${todayDateStr()}.json`);
+});
+
+app.post('/api/backup/encrypted', (req, res) => {
+  try {
+    const pwd = String(req.body?.password || '');
+    const data = readData();
+    const envelope = encryptPayload(data, pwd);
+    const filename = `work-tracker-encrypted-${todayDateStr()}.wtbak`;
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(JSON.stringify(envelope, null, 2));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/backup/config', (req, res) => {
+  const cfg = loadRuntimeConfig();
+  const envDir = Boolean(process.env.WT_BACKUP_DIR);
+  const envPwd = Boolean(process.env.WT_BACKUP_PASSWORD);
+  res.json({
+    backupDir: getBackupDir(),
+    customBackupDir: cfg.backupDir || '',
+    autoEncrypt: getAutoBackupPassword().length >= 8,
+    managedByEnv: { backupDir: envDir, backupPassword: envPwd }
+  });
+});
+
+app.post('/api/backup/config', (req, res) => {
+  try {
+    const patch = {};
+    if (typeof req.body?.backupDir === 'string') {
+      const dir = req.body.backupDir.trim();
+      if (dir) fs.mkdirSync(path.resolve(dir), { recursive: true });
+      patch.backupDir = dir;
+    }
+    if (req.body?.clearPassword === true) {
+      patch.backupPassword = '';
+    } else if (typeof req.body?.backupPassword === 'string' && req.body.backupPassword.length > 0) {
+      if (req.body.backupPassword.length < 8) {
+        return res.status(400).json({ error: 'Auto-encryption password must be at least 8 characters' });
+      }
+      patch.backupPassword = req.body.backupPassword;
+    }
+    saveRuntimeConfig(patch);
+    res.json({
+      ok: true,
+      backupDir: getBackupDir(),
+      autoEncrypt: getAutoBackupPassword().length >= 8
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/backup/now', (req, res) => {
+  try {
+    const stamp = `${todayDateStr()}_${String(Date.now()).slice(-6)}`;
+    const result = writeBackupSnapshot(readData(), 'db_backup', stamp);
+    res.json({ ok: true, file: path.basename(result.path), dir: path.dirname(result.path), encrypted: result.encrypted });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/restore', (req, res) => {
+  try {
+    let incoming = req.body;
+    if (incoming && incoming.wtbak) {
+      const envObj = typeof incoming.wtbak === 'string' ? JSON.parse(incoming.wtbak) : incoming.wtbak;
+      incoming = decryptPayload(envObj, incoming.password);
+    } else if (incoming && incoming.format === 'wtbak') {
+      return res.status(400).json({ error: 'Password required to decrypt .wtbak file' });
+    }
+    if (!incoming || !Array.isArray(incoming.logs)) {
+      return res.status(400).json({ error: 'Invalid backup file: missing logs array' });
+    }
+    // Safety snapshot of current DB before overwriting
+    try {
+      const cur = readData();
+      if (cur.logs && cur.logs.length > 0) {
+        writeBackupSnapshot(cur, 'pre_restore', `${todayDateStr()}_${Date.now()}`);
+      }
+    } catch (e) {}
+    const migrated = normalizeState(incoming);
+    saveData(migrated);
+    res.json(readData());
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to restore backup' });
+  }
+});
+
+function csvEscape(field) {
+  const str = String(field ?? '');
+  if (/[",\n\r]/.test(str)) return '"' + str.replace(/"/g, '""') + '"';
+  return str;
+}
+
+app.get('/api/export.csv', (req, res) => {
+  const data = readData();
+  const { search, filter } = req.query;
+
+  const filteredLogs = data.logs.filter(l => {
+    const taskStr = String(l.taskName || '');
+    const projName = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
+    if (search) {
+      const q = search.toLowerCase();
+      const notesStr = String(l.notes || '').toLowerCase();
+      if (!taskStr.toLowerCase().includes(q) && !projName.toLowerCase().includes(q) && !notesStr.includes(q)) return false;
+    }
+    if (filter === 'unreported' && l.reported) return false;
+    if (filter === 'reported' && !l.reported) return false;
+    if (filter === 'today') {
+      const logDate = new Date(l.endTime);
+      const today = new Date();
+      if (logDate.getDate() !== today.getDate() || logDate.getMonth() !== today.getMonth() || logDate.getFullYear() !== today.getFullYear()) return false;
+    }
+    return true;
+  });
+
+  const sorted = [...filteredLogs].sort((a, b) => a.startTime - b.startTime);
+  const rows = [['Project', 'Task Name', 'Notes', 'Start Time', 'End Time', 'Duration (HH:MM:SS)', 'Rate ($/hr)', 'FX Rate (EGP/$)', 'Reported']];
+  sorted.forEach(log => {
+    const taskStr = String(log.taskName || '');
+    const projName = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
+    const subTask = taskStr.includes(':') ? taskStr.substring(projName.length + 1).trim() : taskStr;
+    rows.push([
+      projName,
+      subTask,
+      log.notes || '',
+      new Date(log.startTime).toLocaleString(),
+      new Date(log.endTime).toLocaleString(),
+      formatHMSServer(log.duration),
+      log.rate || 0,
+      log.fxRate || '',
+      log.reported ? 'Yes' : 'No'
+    ]);
+  });
+
+  const csv = rows.map(r => r.map(csvEscape).join(',')).join('\r\n');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', 'attachment; filename="work-log.csv"');
+  res.send(csv);
+});
+
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="42" fill="#090d13"/>
+  <circle cx="96" cy="102" r="56" fill="none" stroke="#2f81f7" stroke-width="12"/>
+  <path d="M96 72v32l22 14" fill="none" stroke="#2ea043" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M76 30h40" stroke="#8b949e" stroke-width="10" stroke-linecap="round"/>
+</svg>`;
+
+app.get(['/icon.svg', '/icon-192.png'], (req, res) => {
+  res.set('Content-Type', 'image/svg+xml');
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.send(ICON_SVG);
+});
+
+app.get('/manifest.json', (req, res) => {
+  res.json({
+    name: 'Work Tracker',
+    short_name: 'Tracker',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#090d13',
+    theme_color: '#090d13',
+    icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }]
+  });
+});
+
+app.get('/sw.js', (req, res) => {
+  res.set('Content-Type', 'application/javascript');
+  res.set('Cache-Control', 'no-store');
+  res.send(`
+    const CACHE = 'work-tracker-shell-v37';
+    self.addEventListener('install', event => {
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=37', '/app.js?v=37'])));
+      self.skipWaiting();
+    });
+    self.addEventListener('activate', event => {
+      event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))));
+      self.clients.claim();
+    });
+    self.addEventListener('fetch', event => {
+      const url = new URL(event.request.url);
+      if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+      event.respondWith(
+        fetch(event.request)
+          .then(response => {
+            const copy = response.clone();
+            caches.open(CACHE).then(cache => cache.put(event.request, copy));
+            return response;
+          })
+          .catch(() => caches.match(event.request))
+      );
+    });
+  `);
+});
+
+app.listen(PORT, HOST, () => console.log(`Work Tracker v${APP_VERSION} running on http://${HOST}:${PORT}`));
