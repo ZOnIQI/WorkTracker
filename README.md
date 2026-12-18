@@ -5,7 +5,10 @@ A fast, lightweight, self-hosted time & earnings tracker with Pomodoro support, 
 Runs with a **single dependency (`express`)**, stores everything in a clean local JSON database, and works either as a **Standalone Windows Desktop App** or a **Self-Hosted Server + Ultra-Light Windows Tray Client**.
 
 ---
-[screenshots/dashboard.png]
+
+<p align="center">
+  <img src="screenshots/dashboard.png" alt="Work Tracker Dashboard" width="100%" />
+</p>
 
 <p align="center">
   <img src="screenshots/appearance.png" alt="Appearance &amp; Themes" width="48%" />
@@ -98,6 +101,12 @@ Environment variables override `config.json` values:
 - [x] One-click Workflow Presets (Freelancer, Platform / AI Work, Focus & Study) — *shipped in v2.1*
 - [x] Custom themes, accent color picker & UI density — *shipped in v2.1*
 - [ ] Saved named custom presets & printable client invoice view (*v2.2*)
+
+---
+
+## Development Note
+
+This project was built with AI assistance as a personal tool to replace heavier time trackers in my daily workflow. I've iterated on it, tested it extensively in daily use, and open-sourced it for free under the MIT license in case others find it useful. Bug reports, feedback, and PRs are always welcome.
 
 ---
 
