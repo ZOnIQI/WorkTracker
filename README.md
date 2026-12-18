@@ -27,7 +27,7 @@ Runs with a **single dependency (`express`)**, stores everything in a clean loca
 ### Option 1: Standalone Windows Desktop App (No Server Needed)
 Best if you want Work Tracker running locally on your PC with zero manual Node.js setup.
 
-1. Download **`WorkTracker-Desktop-v2.1.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
+1. Download **`WorkTracker-Desktop-v2.1.1.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
 2. Double-click **`windows\Setup-WorkTracker.bat`**.
    - Automatically downloads portable Node.js LTS inside the app folder (no system-wide install).
    - Installs `express` and creates a **Work Tracker** Start Menu shortcut with a custom icon.
@@ -56,7 +56,7 @@ docker compose up -d
 Set `WT_BACKUP_PASSWORD` in your environment or `.env` file to automatically encrypt scheduled/automatic backups into `./data/backups/*.wtbak`.
 
 #### C) Connect from Windows with the Thin Tray Client (< 30 KB)
-1. Download **`WorkTracker-ServerClient-v2.1.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
+1. Download **`WorkTracker-ServerClient-v2.1.1.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
 2. Double-click **`Setup-ServerClient.bat`**, enter your server URL (e.g., `http://192.168.1.100:1234` or your Tailscale/domain URL), and click **Save & Connect**.
 3. Zero Node.js, zero local server — opens your hosted Work Tracker in a dedicated app window with a System Tray icon and optional **Start with Windows (Silent Tray)**.
 

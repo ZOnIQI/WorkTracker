@@ -774,6 +774,7 @@ function buildScopedState(data) {
 }
 
 function applyServerState(data, metaOnly = false) {
+  if (!data) return;
   rawServerData = data;
   const scoped = buildScopedState(data);
   activeState = scoped.active;
@@ -3776,18 +3777,28 @@ function renderWorkspaceSwitcher(settings) {
   const active = settings?.activeWorkspace || 'default';
   if (list.length <= 1) {
     sel.style.display = 'none';
+    sel.dataset.wsKey = '';
     return;
   }
   sel.style.display = 'inline-block';
-  sel.innerHTML = list
-    .map(w => `<option value="${escapeHtml(w.id)}"${w.id === active ? ' selected' : ''}>${escapeHtml(w.name)}</option>`)
-    .join('');
+  const key = list.map(w => `${w.id}:${w.name}`).join('|');
+  if (sel.dataset.wsKey !== key) {
+    sel.dataset.wsKey = key;
+    sel.innerHTML = list
+      .map(w => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`)
+      .join('');
+  }
+  if (document.activeElement !== sel && sel.value !== active) {
+    sel.value = active;
+  }
 }
 
 async function switchWorkspace(wsId) {
   if (!wsId) return;
+  const sel = document.getElementById('workspaceSwitcher');
+  if (sel) sel.blur();
   const data = await mutate('POST', '/api/settings', { activeWorkspace: wsId });
-  applyServerState(data, false);
+  if (data) applyServerState(data, false);
 }
 
 function renderWorkspacesEditor() {
@@ -3804,7 +3815,7 @@ function renderWorkspacesEditor() {
     .join('');
 }
 
-function addWorkspaceFromUI() {
+async function addWorkspaceFromUI() {
   const inp = document.getElementById('newWorkspaceName');
   const name = (inp?.value || '').trim();
   if (!name) return;
@@ -3813,10 +3824,15 @@ function addWorkspaceFromUI() {
   draftWorkspaces.push({ id: slug, name, preset: currentDraftPreset || 'freelancer' });
   if (inp) inp.value = '';
   renderWorkspacesEditor();
+  const data = await mutate('POST', '/api/settings', { workspaces: draftWorkspaces });
+  if (data) applyServerState(data, false);
 }
 
-function removeWorkspaceFromUI(id) {
+async function removeWorkspaceFromUI(id) {
   if (id === 'default') return;
   draftWorkspaces = draftWorkspaces.filter(w => w.id !== id);
   renderWorkspacesEditor();
+  const nextActive = (lastData?.settings?.activeWorkspace === id) ? 'default' : lastData?.settings?.activeWorkspace;
+  const data = await mutate('POST', '/api/settings', { workspaces: draftWorkspaces, activeWorkspace: nextActive });
+  if (data) applyServerState(data, false);
 }

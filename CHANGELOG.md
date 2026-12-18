@@ -2,6 +2,13 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.1.1] - 2026-12-18
+
+### Fixed
+- **Workspace Session Saving**: Fixed timed sessions, manual logs, split sessions, continued sessions, and merged sessions so they always save to the currently active workspace instead of falling back to the default `Work` workspace.
+- **Workspace Switcher Dropdown Glitch**: Prevented periodic UI re-renders from rebuilding the `<select>` DOM while open, making workspace switching instant and stutter-free.
+- **Instant Workspace Persistence**: Adding or removing a workspace in **Settings → General** now saves immediately without requiring a separate Save click.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added

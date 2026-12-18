@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.1.1';
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -492,7 +492,8 @@ function finalizeActiveSession(data, endTime, notesOverride) {
         notes,
         rate,
         fxRate: segFx,
-        reported: false
+        reported: false,
+        workspace
       });
 
       cursor = nextMidnight;
@@ -509,7 +510,8 @@ function finalizeActiveSession(data, endTime, notesOverride) {
       notes,
       rate,
       fxRate,
-      reported: false
+      reported: false,
+      workspace
     });
   }
 
@@ -617,6 +619,7 @@ app.post('/api/toggle', (req, res) => {
         ? String(req.body.taskName).trim()
         : fallbackTask;
     data.active = {
+      workspace: data.settings?.activeWorkspace || 'default',
       taskName,
       startTime: now,
       pausedMs: 0,
@@ -830,6 +833,7 @@ app.post('/api/continue', (req, res) => {
   if (isFromToday) {
     data.logs = data.logs.filter(l => l.id !== parsedId);
     data.active = {
+      workspace: log.workspace || data.settings?.activeWorkspace || 'default',
       taskName: log.taskName,
       startTime: now,
       pausedMs: 0,
@@ -845,6 +849,7 @@ app.post('/api/continue', (req, res) => {
     };
   } else {
     data.active = {
+      workspace: log.workspace || data.settings?.activeWorkspace || 'default',
       taskName: log.taskName,
       startTime: now,
       pausedMs: 0,
@@ -923,9 +928,11 @@ app.post('/api/logs/manual', (req, res) => {
   const body = req.body || {};
 
   if (Array.isArray(body.logs)) {
-    const incomingIds = new Set(body.logs.map(l => l.id));
+    const activeWs = data.settings?.activeWorkspace || 'default';
+    const stamped = body.logs.map(l => ({ ...l, workspace: (l && typeof l.workspace === 'string' && l.workspace.trim()) ? l.workspace.trim() : activeWs }));
+    const incomingIds = new Set(stamped.map(l => l.id));
     data.logs = data.logs.filter(l => !incomingIds.has(l.id));
-    data.logs.push(...body.logs);
+    data.logs.push(...stamped);
     data.logs.sort((a, b) => b.endTime - a.endTime);
     saveData(data);
     return res.json(data);
@@ -941,6 +948,9 @@ app.post('/api/logs/manual', (req, res) => {
     : (Number(data.fxHistory?.[dayKey]) > 0 ? Number(data.fxHistory[dayKey]) : getEffectiveSnapshotFx(data));
 
   data.logs = data.logs.filter(l => l.id !== id);
+  const logWorkspace = (typeof body.workspace === 'string' && body.workspace.trim())
+    ? body.workspace.trim()
+    : (data.settings?.activeWorkspace || 'default');
   data.logs.push({
     id,
     taskName: body.taskName && String(body.taskName).trim() ? String(body.taskName).trim() : 'Manual Task',
@@ -950,7 +960,8 @@ app.post('/api/logs/manual', (req, res) => {
     notes: typeof body.notes === 'string' ? body.notes : '',
     rate: Math.max(0, Number(body.rate) || 0),
     fxRate,
-    reported: Boolean(body.reported)
+    reported: Boolean(body.reported),
+    workspace: logWorkspace
   });
   data.logs.sort((a, b) => b.endTime - a.endTime);
   saveData(data);
@@ -1001,8 +1012,9 @@ app.post('/api/merge-task-sessions', (req, res) => {
 
   const matching = [];
   const others = [];
+  const activeWs = data.settings?.activeWorkspace || 'default';
   data.logs.forEach(l => {
-    if (l.taskName === taskName && Boolean(l.reported) === targetReported) matching.push(l);
+    if (l.taskName === taskName && Boolean(l.reported) === targetReported && (l.workspace || 'default') === activeWs) matching.push(l);
     else others.push(l);
   });
   if (matching.length < 2) return res.json(data);
@@ -1099,7 +1111,8 @@ app.post('/api/logs/:id/split', (req, res) => {
     notes: newNotes,
     rate: Number(log.rate) || 0,
     fxRate: Number(log.fxRate) || getEffectiveSnapshotFx(data),
-    reported: false
+    reported: false,
+    workspace: log.workspace || data.settings?.activeWorkspace || 'default'
   });
 
   data.logs.sort((a, b) => b.endTime - a.endTime);
