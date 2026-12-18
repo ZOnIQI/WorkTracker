@@ -5,6 +5,12 @@ A fast, lightweight, self-hosted time & earnings tracker with Pomodoro support, 
 Runs with a **single dependency (`express`)**, stores everything in a clean local JSON database, and works either as a **Standalone Windows Desktop App** or a **Self-Hosted Server + Ultra-Light Windows Tray Client**.
 
 ---
+[screenshots/dashboard.png]
+
+<p align="center">
+  <img src="screenshots/appearance.png" alt="Appearance &amp; Themes" width="48%" />
+  <img src="screenshots/backup.png" alt="Encrypted Backups" width="48%" />
+</p>
 
 ## Key Features
 
