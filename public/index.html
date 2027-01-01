@@ -9,9 +9,11 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=44">
+  <link rel="stylesheet" href="style.css?v=45">
 </head>
 <body>
+  <div id="appWallpaperLayer" class="app-wallpaper-layer" aria-hidden="true"></div>
+  <div id="appWallpaperDim" class="app-wallpaper-dim" aria-hidden="true"></div>
 
   <div class="container">
     <header class="header">
@@ -46,6 +48,10 @@
         <button type="button" class="stat-pill-box unrep-pill" onclick="copyStatMinutes('unrep')" title="Tap to copy unreported minutes">
           <span class="sp-label" id="topUnrepLabel">Unreported</span>
           <b id="unrepLoggedStr">0h 0m</b>
+        </button>
+        <button type="button" class="stat-pill-box onhold-pill" id="topOnHoldPill" style="display:none;" onclick="focusOnHoldTasks()" title="Paused / On-Hold tasks waiting to finish — tap to jump">
+          <span class="sp-label">On Hold</span>
+          <b id="topOnHoldStr">📌 0</b>
         </button>
         <button type="button" class="stat-pill-box streak-pill" id="topStreakPill" onclick="openFullStats()" title="Tap to open Analytics &amp; Heatmap">
           <span class="sp-label">Streak</span>
@@ -463,9 +469,10 @@
         <div class="form-group" style="margin-bottom:0;">
           <label for="setThemeBase">Base Theme</label>
           <select id="setThemeBase" onchange="previewAppearanceFromUI()">
-            <option value="dim">Dark (Default)</option>
-            <option value="amoled">OLED Black</option>
+            <option value="midnight">Midnight Glass</option>
+            <option value="dim">Dark Classic</option>
             <option value="slate">Midnight Slate</option>
+            <option value="amoled">OLED Black</option>
             <option value="light">Light</option>
           </select>
         </div>
@@ -488,6 +495,32 @@
           <span>Custom</span>
           <input type="color" id="setAccentColor" value="#2ea043" oninput="previewAppearanceFromUI()">
         </label>
+      </div>
+
+      <div class="settings-section-title">Blurred Wallpaper &amp; Glass</div>
+      <div class="fx-inline-row" style="margin-bottom:10px;">
+        <div class="form-group" style="margin-bottom:0; flex:1;">
+          <label for="setWallpaper">Background Scene</label>
+          <select id="setWallpaper" onchange="previewAppearanceFromUI()">
+            <option value="midnight-water">Midnight Water (Calm Night Sea)</option>
+            <option value="north-star">North Star Dunes (Twilight Sky)</option>
+            <option value="aurora-mist">Abyssal Aurora (Teal &amp; Slate)</option>
+            <option value="custom">Custom Uploaded Image</option>
+            <option value="none">None (Solid Background)</option>
+          </select>
+        </div>
+        <input type="file" id="wallpaperFileInput" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;" onchange="handleWallpaperUpload(this)">
+        <button type="button" class="btn btn-secondary" style="height:40px; align-self:flex-end; padding:0 12px; font-size:0.77rem; white-space:nowrap;" onclick="document.getElementById('wallpaperFileInput').click()" id="btnUploadWallpaper" title="Upload any wallpaper image from your PC">Upload Image</button>
+      </div>
+      <div class="stats-grid" style="margin-bottom:12px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setWallpaperBlur">Blur (<span id="lblWpBlur">14</span>px)</label>
+          <input type="range" id="setWallpaperBlur" class="wp-range-slider" min="0" max="28" step="1" value="14" oninput="previewAppearanceFromUI()">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="setWallpaperDim">Backdrop Dim (<span id="lblWpDim">38</span>%)</label>
+          <input type="range" id="setWallpaperDim" class="wp-range-slider" min="10" max="80" step="2" value="38" oninput="previewAppearanceFromUI()">
+        </div>
       </div>
 
       <div class="settings-section-title">Desktop &amp; Interface</div>
@@ -710,6 +743,6 @@
 
   
 
-  <script src="app.js?v=44" defer></script>
+  <script src="app.js?v=45" defer></script>
 </body>
 </html>

@@ -2,6 +2,20 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.4.0] - 2026-12-26
+
+### Added
+- **Midnight Glass Theme & Blurred Scenic Wallpapers**: Added a frosted-glass **Midnight Glass** theme (`backdrop-filter` translucent panels with high-contrast legible typography) alongside built-in blurred atmospheric scenes (**Midnight Water**, **North Star Dunes**, **Abyssal Aurora**, or **None**), live **Blur (`px`)** and **Backdrop Dim (`%`)** sliders, and **1-Click Custom Wallpaper Upload** in **Settings → Appearance**.
+- **Top Stats Bar `On Hold` Indicator**: Paused and parked tasks now appear directly in the top stats bar (`📌 On Hold` with accumulated time or live deadline warnings) and scroll/pulse to your On-Hold tray when clicked.
+
+### Improved & Fixed
+- **Cleaner Top Stats & Insights Typography**: Removed redundant parenthetical minute duplicates (e.g. `(421m)`) from `Today`, `Unreported`, `This Week`, and `Best Day` displays while keeping one-tap exact-minute clipboard copy.
+- **Theme Toggle Persistence**: Clicking the header theme button now saves `themeBase` to the server so periodic refreshes never revert your chosen theme.
+- **Workspace Timer Isolation**: Switching workspaces while a timer is active now automatically parks the running task onto that workspace's **On Hold** tray so timers never bleed across workspaces.
+- **Dynamic Heatmap Week Start**: The 28-week Activity Heatmap and weekday labels now align dynamically to your **Week Starts On** setting (`Saturday`, `Sunday`, or `Monday`).
+- **Light Theme & Accent Token Fixes**: Defined missing `--accent`, `--bg-elevated`, and `--text-main` CSS variables across all themes and restored committed appearance settings when closing Settings without saving.
+- **Workspace-Aware CSV Export**: Added a `Workspace` column and active-workspace filtering to CSV exports.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added

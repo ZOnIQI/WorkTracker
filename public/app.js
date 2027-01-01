@@ -94,11 +94,15 @@ function applyLayoutPreferences(settings) {
     const lbl = (s.reportingLabel && String(s.reportingLabel).trim()) || 'Reported';
     unrepLbl.textContent = lbl.toLowerCase() === 'reported' ? 'Unreported' : `Un-${lbl}`;
   }
-  if (s.themeBase && THEMES.includes(s.themeBase) && document.body.dataset.theme !== s.themeBase) {
-    applyTheme(s.themeBase);
-  }
-  if (s.accentColor && /^#[0-9a-fA-F]{6}$/.test(s.accentColor)) {
-    applyAccentHex(s.accentColor);
+  const settingsModalOpen = Boolean(document.getElementById('settingsModal')?.open);
+  if (!settingsModalOpen) {
+    if (s.themeBase && THEMES.includes(s.themeBase) && document.body.dataset.theme !== s.themeBase) {
+      applyTheme(s.themeBase);
+    }
+    if (s.accentColor && /^#[0-9a-fA-F]{6}$/.test(s.accentColor)) {
+      applyAccentHex(s.accentColor);
+    }
+    applyWallpaperPreferences(s);
   }
   renderWorkspaceSwitcher(s);
 }
@@ -440,8 +444,16 @@ document.addEventListener('keydown', e => {
 });
 
 // --- THEME ---
-const THEMES = ['dim', 'amoled', 'slate', 'light'];
+const THEMES = ['midnight', 'dim', 'slate', 'amoled', 'light'];
+const THEME_NAMES = {
+  midnight: 'Midnight Glass',
+  dim: 'Dark Classic',
+  slate: 'Midnight Slate',
+  amoled: 'OLED Black',
+  light: 'Light'
+};
 const THEME_ICONS = {
+  midnight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"></path></svg>',
   dim: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>',
   amoled: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"></circle></svg>',
   slate: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"></rect><line x1="3" y1="12" x2="21" y2="12"></line></svg>',
@@ -449,26 +461,35 @@ const THEME_ICONS = {
 };
 
 function applyTheme(theme) {
-  if (!THEMES.includes(theme)) theme = 'dim';
+  if (!THEMES.includes(theme)) theme = 'midnight';
   document.body.dataset.theme = theme;
   const toggleEl = document.getElementById('themeToggle');
-  if (toggleEl) { toggleEl.innerHTML = THEME_ICONS[theme]; toggleEl.title = `Theme: ${theme.toUpperCase()} (Tap to switch)`; }
+  if (toggleEl) {
+    toggleEl.innerHTML = THEME_ICONS[theme];
+    toggleEl.title = `Theme: ${THEME_NAMES[theme] || theme} (Tap to switch)`;
+  }
   const metaTheme = document.getElementById('themeColorMeta');
   if (metaTheme) {
     if (theme === 'amoled') metaTheme.setAttribute('content', '#000000');
-    else if (theme === 'light') metaTheme.setAttribute('content', '#f6f8fa');
+    else if (theme === 'light') metaTheme.setAttribute('content', '#f4f6f9');
+    else if (theme === 'midnight') metaTheme.setAttribute('content', '#0c0f17');
     else metaTheme.setAttribute('content', '#090d13');
   }
 }
 
-function toggleTheme() {
-  const current = document.body.dataset.theme || 'dim';
+async function toggleTheme() {
+  const current = document.body.dataset.theme || 'midnight';
   const nextIdx = (THEMES.indexOf(current) + 1) % THEMES.length;
   const next = THEMES[nextIdx];
   _safeStorageSet('localStorage', 'trackerTheme', next);
   applyTheme(next);
+  if (lastData?.settings) lastData.settings.themeBase = next;
+  try {
+    const data = await mutate('POST', '/api/settings', { themeBase: next });
+    if (data) applyServerState(data, true);
+  } catch (e) {}
 }
-applyTheme(_safeStorageGet('localStorage', 'trackerTheme') || 'dim');
+applyTheme(_safeStorageGet('localStorage', 'trackerTheme') || 'midnight');
 updatePrivacyUI();
 
 if ('serviceWorker' in navigator) {
@@ -1031,7 +1052,76 @@ function renderParkedTasks(parkedList, hasActive) {
   }
 }
 
+
+function updateTopOnHoldPill(active, parkedList) {
+  const pill = document.getElementById('topOnHoldPill');
+  const strEl = document.getElementById('topOnHoldStr');
+  if (!pill || !strEl) return;
+
+  const list = Array.isArray(parkedList) ? parkedList : [];
+  const isPausedActive = Boolean(active && active.isPaused);
+  const holdCount = list.length + (isPausedActive ? 1 : 0);
+
+  if (holdCount === 0) {
+    pill.style.display = 'none';
+    pill.classList.remove('is-warning', 'is-overdue');
+    return;
+  }
+
+  const now = Date.now();
+  let holdMs = list.reduce((sum, p) => sum + (Number(p.elapsedMs) || 0), 0);
+  if (isPausedActive) holdMs += getElapsedMs(active, now);
+
+  // Check nearest deadline across on-hold + paused tasks
+  const deadlines = [];
+  list.forEach(p => {
+    if (Number(p.deadlineAt) > 0) deadlines.push({ ts: Number(p.deadlineAt), name: p.taskName });
+  });
+  if (isPausedActive && Number(active.deadlineAt) > 0) {
+    deadlines.push({ ts: Number(active.deadlineAt), name: active.taskName });
+  }
+  deadlines.sort((a, b) => a.ts - b.ts);
+
+  pill.style.display = 'inline-flex';
+  pill.classList.remove('is-warning', 'is-overdue');
+
+  if (deadlines.length > 0) {
+    const nearest = deadlines[0];
+    const rem = nearest.ts - now;
+    if (rem <= 0) {
+      pill.classList.add('is-overdue');
+      strEl.textContent = `🚨 ${holdCount} · Overdue`;
+    } else if (rem <= 15 * 60000) {
+      pill.classList.add('is-warning');
+      strEl.textContent = `⚠️ ${holdCount} · ${Math.max(1, Math.ceil(rem / 60000))}m left`;
+    } else {
+      strEl.textContent = `📌 ${holdCount} · ${formatTextDuration(holdMs)}`;
+    }
+  } else {
+    strEl.textContent = `📌 ${holdCount} · ${formatTextDuration(holdMs)}`;
+  }
+
+  const namesSummary = [
+    ...(isPausedActive ? [`${maskText(active.taskName)} (Paused)`] : []),
+    ...list.map(p => maskText(p.taskName))
+  ].join(' • ');
+  pill.title = `On Hold (${holdCount}): ${namesSummary} — tap to jump`;
+}
+
+function focusOnHoldTasks() {
+  const parkedEl = document.getElementById('parkedTasksContainer');
+  const mainEl = document.getElementById('mainCard');
+  const target = (parkedEl && parkedEl.style.display !== 'none') ? parkedEl : mainEl;
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('hold-focus-pulse');
+  void target.offsetWidth;
+  target.classList.add('hold-focus-pulse');
+  setTimeout(() => target.classList.remove('hold-focus-pulse'), 1800);
+}
+
 function updateParkedDeadlinesLive() {
+  updateTopOnHoldPill(activeState, lastData?.parked);
   const now = Date.now();
   // Check alerts across all workspaces in rawServerData so no deadline is missed
   const allParked = Array.isArray(rawServerData?.parked) ? rawServerData.parked : (lastData?.parked || []);
@@ -1174,7 +1264,8 @@ function buildScopedState(data) {
   if (wsList.length <= 1) return data;
   const filteredLogs = (data.logs || []).filter(l => (l.workspace || 'default') === activeWs);
   const filteredParked = (data.parked || []).filter(p => (p.workspace || 'default') === activeWs);
-  return { ...data, logs: filteredLogs, parked: filteredParked };
+  const scopedActive = (data.active && (data.active.workspace || 'default') === activeWs) ? data.active : null;
+  return { ...data, active: scopedActive, logs: filteredLogs, parked: filteredParked };
 }
 
 function applyServerState(data, metaOnly = false) {
@@ -1514,19 +1605,19 @@ function renderStats(active, allLogs) {
 
   const todayLoggedStrEl = document.getElementById('todayLoggedStr');
   if (todayLoggedStrEl) {
-    const todayMins = getExactMins(todayMs);
     todayLoggedStrEl.textContent = goalMode === 'money' && todayMoney > 0
       ? `$${todayMoney.toFixed(2)} · ${formatTextDuration(todayMs)}`
-      : `${formatTextDuration(todayMs)} (${todayMins}m)`;
+      : `${formatTextDuration(todayMs)}`;
   }
 
   const unrepLoggedStrEl = document.getElementById('unrepLoggedStr');
   if (unrepLoggedStrEl) {
-    const unrepMins = getExactMins(unreportedMs);
     unrepLoggedStrEl.textContent = goalMode === 'money' && unrepMoney > 0
       ? `$${unrepMoney.toFixed(2)} · ${formatTextDuration(unreportedMs)}`
-      : `${formatTextDuration(unreportedMs)} (${unrepMins}m)`;
+      : `${formatTextDuration(unreportedMs)}`;
   }
+
+  updateTopOnHoldPill(active, lastData?.parked);
 
   const targetBarContainer = document.getElementById('targetBarContainer');
   if (targetBarContainer) {
@@ -2558,11 +2649,13 @@ function buildInsightsAndHeatmapHtml(active, allLogs, weekMs = 0, totalMs = 0) {
     return `${h12}:00 ${ampm}`;
   };
   const peakLabel = peakMs > 0 ? `${fmtHour(peakHr)} – ${fmtHour((peakHr + 1) % 24)}` : 'No data yet';
-  const bestDayMins = getExactMins(bestDayMs);
-  const bestDayLabel = bestDayKey ? `${formatTextDuration(bestDayMs)} (${bestDayMins}m)` : '0m';
+  const bestDayLabel = bestDayKey ? `${formatTextDuration(bestDayMs)}` : '0m';
 
-  // 12-Week (84-Day) GitHub Activity Heatmap aligned to Saturday start
-  const todayDow = (today.getDay() + 1) % 7; // Sat=0 ... Fri=6
+  // Activity Heatmap aligned dynamically to user's Week Starts On setting (Sat=6, Sun=0, Mon=1)
+  const wkStart = [0, 1, 6].includes(Number(lastData?.settings?.weekStartDay))
+    ? Number(lastData.settings.weekStartDay)
+    : 6;
+  const todayDow = (today.getDay() - wkStart + 7) % 7;
   const totalCols = (window.innerWidth >= 960 && !lastData?.settings?.forceMobileLayout) ? 28 : 14;
   const startOffsetDays = (totalCols - 1) * 7 + todayDow;
   const startDate = new Date(today);
@@ -2606,7 +2699,7 @@ function buildInsightsAndHeatmapHtml(active, allLogs, weekMs = 0, totalMs = 0) {
     <div class="insights-strip">
       <div class="insight-card">
         <span class="insight-label">📅 This Week</span>
-        <span class="insight-val">${formatTextDuration(weekMs)} (${getExactMins(weekMs)}m)</span>
+        <span class="insight-val">${formatTextDuration(weekMs)}</span>
         <span class="insight-sub">Lifetime: ${formatTextDuration(totalMs)}</span>
       </div>
       <div class="insight-card">
@@ -2640,7 +2733,12 @@ function buildInsightsAndHeatmapHtml(active, allLogs, weekMs = 0, totalMs = 0) {
       </div>
       <div class="hm-wrap">
         <div class="hm-dow-col">
-          <span>Sat</span><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span>
+          ${(() => {
+            const dNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            return [0, 1, 2, 3, 4, 5, 6]
+              .map(offset => (offset % 2 === 0 ? `<span>${dNames[(wkStart + offset) % 7]}</span>` : '<span></span>'))
+              .join('');
+          })()}
         </div>
         <div class="heatmap-grid">${cells.join('')}</div>
       </div>
@@ -3475,9 +3573,23 @@ function openSettingsModal() {
   if (document.getElementById('setWeekStartDay')) document.getElementById('setWeekStartDay').value = String(s.weekStartDay ?? 6);
   if (document.getElementById('setReportingLabel')) document.getElementById('setReportingLabel').value = s.reportingLabel || 'Reported';
   if (document.getElementById('setShowEarnings')) document.getElementById('setShowEarnings').checked = s.showEarnings !== false;
-  if (document.getElementById('setThemeBase')) document.getElementById('setThemeBase').value = s.themeBase || document.body.dataset.theme || 'dim';
+  settingsSavedInSession = false;
+  if (document.getElementById('setThemeBase')) document.getElementById('setThemeBase').value = s.themeBase || document.body.dataset.theme || 'midnight';
   if (document.getElementById('setUiDensity')) document.getElementById('setUiDensity').value = s.uiDensity || 'comfortable';
   if (document.getElementById('setAccentColor')) document.getElementById('setAccentColor').value = s.accentColor || '#2ea043';
+  if (document.getElementById('setWallpaper')) document.getElementById('setWallpaper').value = s.wallpaper || 'midnight-water';
+  if (document.getElementById('setWallpaperBlur')) {
+    const bVal = s.wallpaperBlur ?? 14;
+    document.getElementById('setWallpaperBlur').value = bVal;
+    const lblB = document.getElementById('lblWpBlur');
+    if (lblB) lblB.textContent = bVal;
+  }
+  if (document.getElementById('setWallpaperDim')) {
+    const dVal = s.wallpaperDim ?? 38;
+    document.getElementById('setWallpaperDim').value = dVal;
+    const lblD = document.getElementById('lblWpDim');
+    if (lblD) lblD.textContent = dVal;
+  }
   highlightAccentSwatch(s.accentColor || '#2ea043');
   highlightPresetCard(s.workflowPreset || 'freelancer');
   draftWorkspaces = JSON.parse(JSON.stringify(s.workspaces || [{ id: 'default', name: 'Work', preset: 'freelancer' }]));
@@ -3524,11 +3636,16 @@ async function saveSettings() {
     reportingLabel: (document.getElementById('setReportingLabel')?.value || 'Reported').trim(),
     showEarnings: document.getElementById('setShowEarnings') ? Boolean(document.getElementById('setShowEarnings').checked) : true,
     workflowPreset: currentDraftPreset || 'custom',
-    themeBase: document.getElementById('setThemeBase')?.value || 'dim',
+    themeBase: document.getElementById('setThemeBase')?.value || 'midnight',
     uiDensity: document.getElementById('setUiDensity')?.value || 'comfortable',
     accentColor: document.getElementById('setAccentColor')?.value || '#2ea043',
+    wallpaper: document.getElementById('setWallpaper')?.value || 'midnight-water',
+    wallpaperBlur: parseInt(document.getElementById('setWallpaperBlur')?.value ?? '14', 10),
+    wallpaperDim: parseInt(document.getElementById('setWallpaperDim')?.value ?? '38', 10),
     workspaces: draftWorkspaces
   });
+  settingsSavedInSession = true;
+  _safeStorageSet('localStorage', 'trackerTheme', data?.settings?.themeBase || 'midnight');
   document.getElementById('settingsModal').close();
   applyServerState(data, false);
 }
@@ -3675,7 +3792,11 @@ async function saveEdit() {
 function exportCSV() {
   const search = encodeURIComponent(document.getElementById('searchInput')?.value || '');
   const filter = encodeURIComponent(document.getElementById('filterSelect')?.value || 'all');
-  location.href = `/api/export.csv?search=${search}&filter=${filter}`;
+  const wsList = lastData?.settings?.workspaces || [];
+  const wsParam = wsList.length > 1
+    ? `&workspace=${encodeURIComponent(lastData?.settings?.activeWorkspace || 'default')}`
+    : '';
+  location.href = `/api/export.csv?search=${search}&filter=${filter}${wsParam}`;
 }
 
 function switchSettingsTab(tabName) {
@@ -4164,12 +4285,95 @@ function darkenHex(hex, factor = 0.84) {
   return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
+let settingsSavedInSession = false;
+
 function applyAccentHex(hex) {
   const root = document.documentElement;
+  root.style.setProperty('--accent', hex);
   root.style.setProperty('--green-hover', hex);
   root.style.setProperty('--green', darkenHex(hex, 0.84));
   root.style.setProperty('--green-glow', hexToRgba(hex, 0.24));
 }
+
+function applyWallpaperPreferences(s) {
+  const wp = s?.wallpaper || 'midnight-water';
+  const blurPx = Math.max(0, Math.min(32, Number(s?.wallpaperBlur ?? 14)));
+  const dimPct = Math.max(5, Math.min(85, Number(s?.wallpaperDim ?? 38)));
+  const layer = document.getElementById('appWallpaperLayer');
+  const root = document.documentElement;
+  root.style.setProperty('--wp-blur', `${blurPx}px`);
+  root.style.setProperty('--wp-dim', (dimPct / 100).toFixed(2));
+
+  if (!layer || wp === 'none') {
+    document.body.classList.remove('has-wallpaper');
+    if (layer) {
+      layer.dataset.wp = 'none';
+      layer.style.backgroundImage = '';
+    }
+    return;
+  }
+
+  document.body.classList.add('has-wallpaper');
+  if (wp === 'custom') {
+    layer.dataset.wp = 'custom';
+    const rev = s?.wallpaperRev || 0;
+    const urlStr = `url("/api/wallpaper?v=${rev}")`;
+    if (layer.dataset.loadedUrl !== urlStr) {
+      layer.dataset.loadedUrl = urlStr;
+      layer.style.backgroundImage = urlStr;
+    }
+  } else {
+    layer.dataset.loadedUrl = '';
+    layer.style.backgroundImage = '';
+    layer.dataset.wp = wp;
+  }
+}
+
+async function handleWallpaperUpload(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) {
+    showUndoToast('Image too large — choose an image under 10 MB', null);
+    inputEl.value = '';
+    return;
+  }
+  const btn = document.getElementById('btnUploadWallpaper');
+  const origText = btn ? btn.textContent : 'Upload Image';
+  if (btn) btn.textContent = 'Uploading...';
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Read failed'));
+      reader.readAsDataURL(file);
+    });
+    const data = await mutate('POST', '/api/wallpaper', { dataUrl });
+    if (data) {
+      if (lastData) lastData.settings = data.settings;
+      const sel = document.getElementById('setWallpaper');
+      if (sel) sel.value = 'custom';
+      applyWallpaperPreferences(data.settings);
+      showUndoToast('Custom wallpaper applied!', null);
+    }
+  } catch (err) {
+    showUndoToast(err.message || 'Failed to upload wallpaper', null);
+  } finally {
+    if (btn) btn.textContent = origText;
+    inputEl.value = '';
+  }
+}
+
+document.getElementById('settingsModal')?.addEventListener('close', () => {
+  if (!settingsSavedInSession && lastData?.settings) {
+    const s = lastData.settings;
+    const savedTheme = s.themeBase || 'midnight';
+    applyTheme(savedTheme);
+    _safeStorageSet('localStorage', 'trackerTheme', savedTheme);
+    document.body.classList.toggle('density-compact', s.uiDensity === 'compact');
+    if (s.accentColor) applyAccentHex(s.accentColor);
+    applyWallpaperPreferences(s);
+  }
+});
 
 function highlightAccentSwatch(hex) {
   const target = String(hex || '').toLowerCase();
@@ -4187,14 +4391,26 @@ function pickAccentColor(hex) {
 }
 
 function previewAppearanceFromUI() {
-  const theme = document.getElementById('setThemeBase')?.value || 'dim';
+  const theme = document.getElementById('setThemeBase')?.value || 'midnight';
   const density = document.getElementById('setUiDensity')?.value || 'comfortable';
   const accent = document.getElementById('setAccentColor')?.value || '#2ea043';
+  const wallpaper = document.getElementById('setWallpaper')?.value || 'midnight-water';
+  const wallpaperBlur = parseInt(document.getElementById('setWallpaperBlur')?.value ?? '14', 10);
+  const wallpaperDim = parseInt(document.getElementById('setWallpaperDim')?.value ?? '38', 10);
+  const lblB = document.getElementById('lblWpBlur');
+  if (lblB) lblB.textContent = wallpaperBlur;
+  const lblD = document.getElementById('lblWpDim');
+  if (lblD) lblD.textContent = wallpaperDim;
   applyTheme(theme);
-  _safeStorageSet('localStorage', 'trackerTheme', theme);
   document.body.classList.toggle('density-compact', density === 'compact');
   applyAccentHex(accent);
   highlightAccentSwatch(accent);
+  applyWallpaperPreferences({
+    wallpaper,
+    wallpaperBlur,
+    wallpaperDim,
+    wallpaperRev: lastData?.settings?.wallpaperRev || Date.now()
+  });
 }
 
 function highlightPresetCard(preset) {

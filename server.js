@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -33,6 +33,8 @@ const app = express();
 const PORT = Number(process.env.PORT || initialCfg.port || 1234);
 const HOST = process.env.HOST || initialCfg.host || (initialCfg.lanAccess ? '0.0.0.0' : '127.0.0.1');
 const DB_FILE = process.env.WT_DB_FILE ? path.resolve(process.env.WT_DB_FILE) : path.join(__dirname, 'db.json');
+const CUSTOM_WALLPAPER_FILE = path.join(path.dirname(DB_FILE), 'custom-wallpaper.img');
+const ALLOWED_WALLPAPERS = ['none', 'midnight-water', 'north-star', 'aurora-mist', 'custom'];
 const MAX_BACKUPS = Number(process.env.WT_MAX_BACKUPS || 30);
 
 function getBackupDir() {
@@ -124,9 +126,13 @@ const DEFAULT_SETTINGS = {
   showEarnings: true,
   reportingLabel: 'Reported',
   workflowPreset: 'freelancer',
-  themeBase: 'dim',
+  themeBase: 'midnight',
   accentColor: '#2ea043',
   uiDensity: 'comfortable',
+  wallpaper: 'midnight-water',
+  wallpaperBlur: 14,
+  wallpaperDim: 38,
+  wallpaperRev: 0,
   pomoSound: true,
   weekStartDay: 6,
   workspaces: [{ id: 'default', name: 'Work', preset: 'freelancer' }],
@@ -206,7 +212,14 @@ function normalizeState(parsed) {
   if (!settings.workspaces.some(w => w.id === settings.activeWorkspace)) {
     settings.activeWorkspace = 'default';
   }
-  if (!['dim', 'amoled', 'slate', 'light'].includes(settings.themeBase)) settings.themeBase = 'dim';
+  if (!['dim', 'midnight', 'amoled', 'slate', 'light'].includes(settings.themeBase)) settings.themeBase = 'midnight';
+  if (!ALLOWED_WALLPAPERS.includes(settings.wallpaper)) settings.wallpaper = 'midnight-water';
+  if (settings.wallpaper === 'custom' && !fs.existsSync(CUSTOM_WALLPAPER_FILE)) {
+    settings.wallpaper = 'midnight-water';
+  }
+  settings.wallpaperBlur = Math.max(0, Math.min(32, Number.isFinite(Number(settings.wallpaperBlur)) ? Math.round(Number(settings.wallpaperBlur)) : 14));
+  settings.wallpaperDim = Math.max(5, Math.min(85, Number.isFinite(Number(settings.wallpaperDim)) ? Math.round(Number(settings.wallpaperDim)) : 38));
+  settings.wallpaperRev = Number(settings.wallpaperRev) || 0;
   if (!/^#[0-9a-fA-F]{6}$/.test(String(settings.accentColor || ''))) settings.accentColor = '#2ea043';
   if (!['comfortable', 'compact'].includes(settings.uiDensity)) settings.uiDensity = 'comfortable';
   if (![0, 1, 6].includes(Number(settings.weekStartDay))) settings.weekStartDay = 6;
@@ -737,7 +750,8 @@ app.post('/api/settings', (req, res) => {
     goalMode, dailyMoneyTarget, planMonthlyUsd, planDailyMins, planWorkdaysPerWeek,
     displayCurrency, secondaryCurrency, fxMode, usdToEgp, streakMinMins,
     timerSide, forceMobileLayout, showTimeline, showHeatmap, showGoalBar, showPomodoro, showQuickTasks, showStatsBar, showReporting,
-    showEarnings, reportingLabel, workflowPreset, themeBase, accentColor, uiDensity, pomoSound, weekStartDay, workspaces, activeWorkspace
+    showEarnings, reportingLabel, workflowPreset, themeBase, accentColor, uiDensity, pomoSound, weekStartDay, workspaces, activeWorkspace,
+    wallpaper, wallpaperBlur, wallpaperDim
   } = req.body || {};
   if (typeof pomoWork === 'number' && pomoWork > 0) data.settings.pomoWork = pomoWork;
   if (typeof pomoRest === 'number' && pomoRest > 0) data.settings.pomoRest = pomoRest;
@@ -775,7 +789,7 @@ app.post('/api/settings', (req, res) => {
   if (['freelancer', 'platform', 'focus', 'custom'].includes(workflowPreset)) {
     data.settings.workflowPreset = workflowPreset;
   }
-  if (['dim', 'amoled', 'slate', 'light'].includes(themeBase)) {
+  if (['dim', 'midnight', 'amoled', 'slate', 'light'].includes(themeBase)) {
     data.settings.themeBase = themeBase;
   }
   if (typeof accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(accentColor.trim())) {
@@ -783,6 +797,15 @@ app.post('/api/settings', (req, res) => {
   }
   if (['comfortable', 'compact'].includes(uiDensity)) {
     data.settings.uiDensity = uiDensity;
+  }
+  if (ALLOWED_WALLPAPERS.includes(wallpaper)) {
+    data.settings.wallpaper = (wallpaper === 'custom' && !fs.existsSync(CUSTOM_WALLPAPER_FILE)) ? 'midnight-water' : wallpaper;
+  }
+  if (typeof wallpaperBlur === 'number' && Number.isFinite(wallpaperBlur)) {
+    data.settings.wallpaperBlur = Math.max(0, Math.min(32, Math.round(wallpaperBlur)));
+  }
+  if (typeof wallpaperDim === 'number' && Number.isFinite(wallpaperDim)) {
+    data.settings.wallpaperDim = Math.max(5, Math.min(85, Math.round(wallpaperDim)));
   }
   if (typeof pomoSound === 'boolean') data.settings.pomoSound = pomoSound;
   if ([0, 1, 6].includes(Number(weekStartDay))) data.settings.weekStartDay = Number(weekStartDay);
@@ -807,6 +830,14 @@ app.post('/api/settings', (req, res) => {
     data.settings.workspaces = cleaned;
   }
   if (typeof activeWorkspace === 'string' && (data.settings.workspaces || []).some(w => w.id === activeWorkspace)) {
+    const prevWs = data.settings.activeWorkspace || 'default';
+    if (activeWorkspace !== prevWs && data.active && (data.active.workspace || 'default') !== activeWorkspace) {
+      parkActiveSession(data, Date.now());
+      if (data.pomo.state === 'work' || data.pomo.state === 'nagWork') {
+        data.pomo.state = 'idle';
+        data.pomo.endTime = 0;
+      }
+    }
     data.settings.activeWorkspace = activeWorkspace;
   }
   saveData(data, true);
@@ -1426,6 +1457,41 @@ app.delete('/api/projects/:taskName', (req, res) => {
   res.json(data);
 });
 
+app.get('/api/wallpaper', (req, res) => {
+  if (!fs.existsSync(CUSTOM_WALLPAPER_FILE)) {
+    return res.status(404).end();
+  }
+  const cfg = loadRuntimeConfig();
+  const mime = cfg.wallpaperMime || 'image/jpeg';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(CUSTOM_WALLPAPER_FILE);
+});
+
+app.post('/api/wallpaper', (req, res) => {
+  try {
+    const dataUrl = String(req.body?.dataUrl || '');
+    const m = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!m) {
+      return res.status(400).json({ error: 'Please upload a PNG, JPG, WebP, or GIF image' });
+    }
+    const mime = m[1] === 'image/jpg' ? 'image/jpeg' : m[1];
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length < 32 || buf.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Wallpaper image must be under 10 MB' });
+    }
+    fs.writeFileSync(CUSTOM_WALLPAPER_FILE, buf);
+    saveRuntimeConfig({ wallpaperMime: mime });
+    const data = readData();
+    data.settings.wallpaper = 'custom';
+    data.settings.wallpaperRev = Date.now();
+    saveData(data, true);
+    res.json(data);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to save wallpaper' });
+  }
+});
+
 app.get('/api/backup', (req, res) => {
   if (!fs.existsSync(DB_FILE)) saveData(emptyState());
   res.download(DB_FILE, `work-tracker-backup-${todayDateStr()}.json`);
@@ -1529,9 +1595,12 @@ function csvEscape(field) {
 
 app.get('/api/export.csv', (req, res) => {
   const data = readData();
-  const { search, filter } = req.query;
+  const { search, filter, workspace } = req.query;
+  const wsMap = {};
+  (data.settings?.workspaces || []).forEach(w => { wsMap[w.id] = w.name; });
 
   const filteredLogs = data.logs.filter(l => {
+    if (workspace && (l.workspace || 'default') !== workspace) return false;
     const taskStr = String(l.taskName || '');
     const projName = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
     if (search) {
@@ -1550,12 +1619,14 @@ app.get('/api/export.csv', (req, res) => {
   });
 
   const sorted = [...filteredLogs].sort((a, b) => a.startTime - b.startTime);
-  const rows = [['Project', 'Task Name', 'Notes', 'Start Time', 'End Time', 'Duration (HH:MM:SS)', 'Rate ($/hr)', 'FX Rate (EGP/$)', 'Reported']];
+  const rows = [['Workspace', 'Project', 'Task Name', 'Notes', 'Start Time', 'End Time', 'Duration (HH:MM:SS)', 'Rate ($/hr)', 'FX Rate (Local/$)', 'Reported']];
   sorted.forEach(log => {
     const taskStr = String(log.taskName || '');
     const projName = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
     const subTask = taskStr.includes(':') ? taskStr.substring(projName.length + 1).trim() : taskStr;
+    const wsId = log.workspace || 'default';
     rows.push([
+      wsMap[wsId] || wsId,
       projName,
       subTask,
       log.notes || '',
@@ -1603,9 +1674,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v44';
+    const CACHE = 'work-tracker-shell-v45';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=44', '/app.js?v=44'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=45', '/app.js?v=45'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {
