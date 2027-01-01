@@ -209,7 +209,7 @@ function updatePrivacyUI() {
     const switcher = document.getElementById('miniTaskSwitcher');
     if (switcher) switcher.style.display = 'none';
     // Close any open edit/rename/manual modals so screenshots never show modal text
-    ['manualModal', 'editModal', 'renameModal'].forEach(id => {
+    ['manualModal', 'editModal', 'renameModal', 'budgetModal', 'timesheetModal'].forEach(id => {
       const dlg = document.getElementById(id);
       if (dlg && dlg.open) dlg.close();
     });
@@ -1273,11 +1273,12 @@ function buildScopedState(data) {
   if (!data) return data;
   const wsList = data.settings?.workspaces || [];
   const activeWs = data.settings?.activeWorkspace || 'default';
-  if (wsList.length <= 1) return data;
+  const filteredQueue = (data.queue || []).filter(q => (q.workspace || 'default') === activeWs);
+  if (wsList.length <= 1) return { ...data, queue: filteredQueue };
   const filteredLogs = (data.logs || []).filter(l => (l.workspace || 'default') === activeWs);
   const filteredParked = (data.parked || []).filter(p => (p.workspace || 'default') === activeWs);
   const scopedActive = (data.active && (data.active.workspace || 'default') === activeWs) ? data.active : null;
-  return { ...data, active: scopedActive, logs: filteredLogs, parked: filteredParked };
+  return { ...data, active: scopedActive, logs: filteredLogs, parked: filteredParked, queue: filteredQueue };
 }
 
 function applyServerState(data, metaOnly = false) {
@@ -2066,6 +2067,8 @@ function render(data, metaOnly = false) {
   }
 
   renderParkedTasks(data.parked, Boolean(data.active));
+  renderUpNextQueue(data.queue, Boolean(data.active));
+  if (!data.active || data.active.isPaused) dismissIdleTrimBanner();
   updatePomoUI();
   renderStats(data.active, data.logs);
 
@@ -2093,6 +2096,7 @@ const CHECK_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" s
 const PLUS_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
 const COPY_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
 const MERGE_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>`;
+const TARGET_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5"></circle></svg>`;
 
 function hasMultipleSameDaySessions(sessions) {
   if (!sessions || sessions.length < 2) return false;
@@ -2236,9 +2240,11 @@ function renderProjectsView(active, unrepLogs, repLogs) {
                 <span class="chevron ${isProjExp ? 'expanded' : ''}">${CHEVRON_SVG}</span>
                 <span class="project-title">${displayProjBase}</span>
                 <span class="project-badge">${p.tasks.length} ${p.tasks.length === 1 ? 'task' : 'tasks'}</span>
+                ${buildProjectCapBadgeHtml(p.taskName)}
               </div>
               <div class="project-stats">
                 <span class="project-duration" data-action="copy-mins" data-mins="${projMins}" title="Click to copy exact project minutes (${projMins})">${formatHistoryTime(p.totalDuration)}</span>
+                <button class="row-icon-btn" data-action="project-budget" data-project="${safeProjAttr}" title="Set project hour or budget cap" ${isPrivacyMode ? 'disabled' : ''}>${TARGET_SVG}</button>
                 <button class="row-icon-btn edit" data-action="rename-project" data-project="${safeProjAttr}" title="Rename or merge project" ${isPrivacyMode ? 'disabled' : ''}>${EDIT_SVG}</button>
                 <button class="row-icon-btn" data-action="copy-project" data-project="${safeProjAttr}" title="Copy project report summary">${COPY_SVG}</button>
                 <button class="row-icon-btn play" data-action="report-project" data-project="${safeProjAttr}" title="Mark entire project as reported">${CHECK_SVG}</button>
@@ -2323,9 +2329,11 @@ function renderProjectsView(active, unrepLogs, repLogs) {
                 <span class="chevron ${isProjExp ? 'expanded' : ''}">${CHEVRON_SVG}</span>
                 <span class="project-title">${displayProjBase}</span>
                 <span class="project-badge">${p.sessionCount}</span>
+                ${buildProjectCapBadgeHtml(p.taskName)}
               </div>
               <div class="project-stats">
                 <span class="project-duration" data-action="copy-mins" data-mins="${projMins}" title="Click to copy exact project minutes (${projMins})">${formatHistoryTime(p.totalDuration)}</span>
+                <button class="row-icon-btn" data-action="project-budget" data-project="${safeProjAttr}" title="Set project hour or budget cap" ${isPrivacyMode ? 'disabled' : ''}>${TARGET_SVG}</button>
                 <button class="row-icon-btn edit" data-action="rename-project" data-project="${safeProjAttr}" title="Rename or merge project" ${isPrivacyMode ? 'disabled' : ''}>${EDIT_SVG}</button>
                 <button class="row-icon-btn delete" data-action="delete-project" data-project="${safeProjAttr}" data-reported="true" title="Delete reported sessions in project">${TRASH_SVG}</button>
               </div>
@@ -2391,6 +2399,9 @@ document.getElementById('projectsContainer').addEventListener('click', e => {
   } else if (action === 'copy-task') {
     e.stopPropagation();
     copyTaskSummary(actionEl.dataset.task);
+  } else if (action === 'project-budget') {
+    e.stopPropagation();
+    if (!isPrivacyMode) openProjectBudgetModal(actionEl.dataset.project);
   } else if (action === 'rename-project') {
     e.stopPropagation();
     if (!isPrivacyMode) openBulkRename('project', actionEl.dataset.project);
@@ -3698,6 +3709,9 @@ function openSettingsModal() {
   if (document.getElementById('setPomoSound')) document.getElementById('setPomoSound').checked = s.pomoSound !== false;
   if (document.getElementById('setWeekStartDay')) document.getElementById('setWeekStartDay').value = String(s.weekStartDay ?? 6);
   if (document.getElementById('setReportingLabel')) document.getElementById('setReportingLabel').value = s.reportingLabel || 'Reported';
+  if (document.getElementById('setIdlePromptMins')) document.getElementById('setIdlePromptMins').value = s.idlePromptMins ?? 25;
+  draftCustomPresets = JSON.parse(JSON.stringify(Array.isArray(s.customPresets) ? s.customPresets : []));
+  renderCustomPresetsEditor();
   if (document.getElementById('setShowEarnings')) document.getElementById('setShowEarnings').checked = s.showEarnings !== false;
   settingsSavedInSession = false;
   if (document.getElementById('setThemeBase')) document.getElementById('setThemeBase').value = s.themeBase || document.body.dataset.theme || 'midnight';
@@ -3760,6 +3774,8 @@ async function saveSettings() {
     pomoSound: document.getElementById('setPomoSound') ? Boolean(document.getElementById('setPomoSound').checked) : true,
     weekStartDay: parseInt(document.getElementById('setWeekStartDay')?.value ?? '6', 10),
     reportingLabel: (document.getElementById('setReportingLabel')?.value || 'Reported').trim(),
+    idlePromptMins: Math.max(0, parseInt(document.getElementById('setIdlePromptMins')?.value ?? '25', 10) || 0),
+    customPresets: draftCustomPresets,
     showEarnings: document.getElementById('setShowEarnings') ? Boolean(document.getElementById('setShowEarnings').checked) : true,
     workflowPreset: currentDraftPreset || 'custom',
     themeBase: document.getElementById('setThemeBase')?.value || 'midnight',
@@ -4638,4 +4654,562 @@ async function removeWorkspaceFromUI(id) {
   const nextActive = (lastData?.settings?.activeWorkspace === id) ? 'default' : lastData?.settings?.activeWorkspace;
   const data = await mutate('POST', '/api/settings', { workspaces: draftWorkspaces, activeWorkspace: nextActive });
   if (data) applyServerState(data, false);
+}
+
+
+// === Work Tracker v2.6: Idle Trim, Up Next Queue, Custom Presets, Project Caps & Printable Timesheet ===
+
+// 1. SMART IDLE / AFK TRIM
+let lastUserActivityTs = Date.now();
+let detectedIdleMins = 0;
+
+function handleUserActivityReturn() {
+  const now = Date.now();
+  const awayMs = now - lastUserActivityTs;
+  const thresholdMins = Number(lastData?.settings?.idlePromptMins ?? 25);
+  if (
+    thresholdMins > 0 &&
+    activeState &&
+    !activeState.isPaused &&
+    awayMs >= thresholdMins * 60000
+  ) {
+    const elapsedMins = Math.floor(getElapsedMs(activeState, now) / 60000);
+    const awayMins = Math.min(elapsedMins, Math.floor(awayMs / 60000));
+    if (awayMins >= thresholdMins && awayMins > 0) {
+      detectedIdleMins = awayMins;
+      const banner = document.getElementById('idleTrimBanner');
+      const txt = document.getElementById('idleTrimText');
+      const btn = document.getElementById('idleTrimFullBtn');
+      if (banner && txt && btn) {
+        const hrs = Math.floor(awayMins / 60);
+        const remM = awayMins % 60;
+        const label = hrs > 0 ? (remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`) : `${awayMins}m`;
+        txt.textContent = `💤 Away for ${label} — trim idle time?`;
+        btn.textContent = `−${label}`;
+        banner.style.display = 'flex';
+      }
+    }
+  }
+  lastUserActivityTs = now;
+}
+
+['pointerdown', 'keydown'].forEach(evt => {
+  window.addEventListener(evt, handleUserActivityReturn, { passive: true });
+});
+let lastMoveTrackTs = 0;
+window.addEventListener('mousemove', () => {
+  const now = Date.now();
+  if (now - lastMoveTrackTs > 15000) {
+    lastMoveTrackTs = now;
+    handleUserActivityReturn();
+  }
+}, { passive: true });
+window.addEventListener('focus', handleUserActivityReturn);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) handleUserActivityReturn();
+});
+
+function dismissIdleTrimBanner() {
+  detectedIdleMins = 0;
+  const banner = document.getElementById('idleTrimBanner');
+  if (banner) banner.style.display = 'none';
+}
+
+async function applyDetectedIdleTrim() {
+  const mins = detectedIdleMins;
+  dismissIdleTrimBanner();
+  if (!mins || mins <= 0 || !activeState) return;
+  const deltaMs = -Math.round(mins * 60000);
+  const data = await mutate('POST', '/api/adjust', { deltaMs, timestamp: Date.now() });
+  applyServerState(data, true);
+  showUndoToast(`Trimmed ${mins}m of idle time`, async () => {
+    const reverted = await mutate('POST', '/api/adjust', { deltaMs: -deltaMs, timestamp: Date.now() });
+    applyServerState(reverted, true);
+  });
+}
+
+// 2. UP NEXT QUICK TASK QUEUE
+let isQueueDrawerOpen = false;
+
+function toggleQueueDrawer() {
+  isQueueDrawerOpen = !isQueueDrawerOpen;
+  const drawer = document.getElementById('upNextDrawer');
+  if (drawer) drawer.style.display = isQueueDrawerOpen ? 'block' : 'none';
+  if (isQueueDrawerOpen && !isPrivacyMode) {
+    document.getElementById('queueTaskInput')?.focus();
+  }
+}
+
+document.getElementById('queueTaskInput')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addQueueItemFromUI();
+  }
+});
+
+function renderUpNextQueue(queueList, hasActive) {
+  const listEl = document.getElementById('upNextListContainer');
+  const badgeEl = document.getElementById('queueCountBadge');
+  const list = Array.isArray(queueList) ? queueList : [];
+  if (badgeEl) {
+    badgeEl.style.display = list.length > 0 ? 'inline-block' : 'none';
+    badgeEl.textContent = String(list.length);
+  }
+  if (!listEl) return;
+  if (list.length === 0) {
+    listEl.style.display = 'none';
+    listEl.innerHTML = '';
+    return;
+  }
+  listEl.style.display = 'flex';
+  const showEarn = lastData?.settings?.showEarnings !== false;
+  const playTitle = hasActive ? 'Start this queued task now' : 'Start task';
+  const rows = list
+    .map(q => {
+      const rateTag = showEarn && Number(q.rate) > 0 ? `<span class="upnext-tag">$${Number(q.rate)}/h</span>` : '';
+      const dlTag = Number(q.deadlineMins) > 0
+        ? `<span class="upnext-tag">⏰ +${Math.round(q.deadlineMins / 60 * 10) / 10}h</span>`
+        : '';
+      return `
+        <div class="upnext-item">
+          <div class="upnext-item-left">
+            <span class="upnext-name" title="${escapeHtml(maskText(q.taskName))}">${escapeHtml(maskText(q.taskName))}</span>
+            ${rateTag}${dlTag}
+          </div>
+          <div class="parked-actions">
+            <button type="button" class="parked-btn resume-btn" onclick="startQueuedTask(${q.id})" title="${playTitle}">▶</button>
+            <button type="button" class="parked-btn discard-btn" onclick="removeQueuedTask(${q.id})" title="Remove from Up Next">×</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+  listEl.innerHTML = `<div class="upnext-header"><span>📋 Up Next (${list.length})</span><span>1-click start</span></div>${rows}`;
+}
+
+async function addQueueItemFromUI() {
+  if (isPrivacyMode) return;
+  const nameEl = document.getElementById('queueTaskInput');
+  const rateEl = document.getElementById('queueRateInput');
+  const dlEl = document.getElementById('queueDeadlineSelect');
+  const taskName = (nameEl?.value || '').trim();
+  if (!taskName) {
+    nameEl?.focus();
+    return;
+  }
+  const rawRate = parseFloat(rateEl?.value);
+  const inferred = getMostFrequentProjectRate(taskName);
+  const rate = !isNaN(rawRate) && rawRate > 0 ? rawRate : (inferred || 0);
+  const deadlineMins = parseInt(dlEl?.value || '0', 10) || 0;
+  const data = await mutate('POST', '/api/queue', { taskName, rate, deadlineMins });
+  if (nameEl) nameEl.value = '';
+  if (rateEl) rateEl.value = '';
+  if (dlEl) dlEl.value = '0';
+  applyServerState(data, true);
+}
+
+async function removeQueuedTask(id) {
+  const data = await mutate('DELETE', `/api/queue/${id}`);
+  applyServerState(data, true);
+}
+
+async function startQueuedTask(id) {
+  const data = await mutate('POST', `/api/queue/${id}/start`, {
+    timestamp: Date.now(),
+    holdCurrent: Boolean(activeState && activeState.isPaused)
+  });
+  applyServerState(data, false);
+}
+
+// 3. SAVED NAMED CUSTOM PRESETS
+let draftCustomPresets = [];
+
+function renderCustomPresetsEditor() {
+  const wrap = document.getElementById('customPresetsList');
+  if (!wrap) return;
+  if (!Array.isArray(draftCustomPresets) || draftCustomPresets.length === 0) {
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.innerHTML = draftCustomPresets
+    .map(cp => {
+      const isAct = currentDraftPreset === cp.id;
+      return `<span class="custom-preset-chip${isAct ? ' active' : ''}" onclick="applyCustomPreset('${escapeHtml(cp.id)}')" title="Apply saved preset">${escapeHtml(cp.name)}<button type="button" class="custom-preset-del" onclick="deleteCustomPreset(event, '${escapeHtml(cp.id)}')" title="Delete preset">×</button></span>`;
+    })
+    .join('');
+}
+
+async function saveCustomPresetFromUI() {
+  const inp = document.getElementById('newCustomPresetName');
+  const name = (inp?.value || '').trim();
+  if (!name) {
+    inp?.focus();
+    return;
+  }
+  const id = 'cp_' + Date.now();
+  const snap = {
+    id,
+    name,
+    showEarnings: Boolean(document.getElementById('setShowEarnings')?.checked),
+    showReporting: Boolean(document.getElementById('setShowReporting')?.checked),
+    showStatsBar: Boolean(document.getElementById('setShowStatsBar')?.checked),
+    showQuickTasks: Boolean(document.getElementById('setShowQuickTasks')?.checked),
+    showPomodoro: Boolean(document.getElementById('setShowPomodoro')?.checked),
+    showGoalBar: Boolean(document.getElementById('setShowGoalBar')?.checked),
+    showTimeline: Boolean(document.getElementById('setShowTimeline')?.checked),
+    showHeatmap: Boolean(document.getElementById('setShowHeatmap')?.checked),
+    reportingLabel: (document.getElementById('setReportingLabel')?.value || 'Reported').trim(),
+    goalMode: document.getElementById('setGoalMode')?.value || 'money',
+    themeBase: document.getElementById('setThemeBase')?.value || 'midnight',
+    uiDensity: document.getElementById('setUiDensity')?.value || 'comfortable',
+    accentColor: document.getElementById('setAccentColor')?.value || '#2ea043',
+    wallpaper: document.getElementById('setWallpaper')?.value || 'midnight-water',
+    wallpaperBlur: parseInt(document.getElementById('setWallpaperBlur')?.value ?? '14', 10),
+    wallpaperDim: parseInt(document.getElementById('setWallpaperDim')?.value ?? '38', 10)
+  };
+  draftCustomPresets = [...draftCustomPresets.filter(x => x.name.toLowerCase() !== name.toLowerCase()), snap];
+  currentDraftPreset = id;
+  if (inp) inp.value = '';
+  highlightPresetCard(id);
+  renderCustomPresetsEditor();
+  const data = await mutate('POST', '/api/settings', { customPresets: draftCustomPresets, workflowPreset: id });
+  if (data && lastData) lastData.settings = data.settings;
+  showUndoToast(`Saved preset "${name}"`, null);
+}
+
+function applyCustomPreset(id) {
+  const cp = draftCustomPresets.find(x => x.id === id);
+  if (!cp) return;
+  highlightPresetCard(id);
+  renderCustomPresetsEditor();
+  const setChk = (eid, val) => { const el = document.getElementById(eid); if (el && typeof val === 'boolean') el.checked = val; };
+  const setVal = (eid, val) => { const el = document.getElementById(eid); if (el && val !== undefined) el.value = val; };
+  setChk('setShowEarnings', cp.showEarnings);
+  setChk('setShowReporting', cp.showReporting);
+  setChk('setShowStatsBar', cp.showStatsBar);
+  setChk('setShowQuickTasks', cp.showQuickTasks);
+  setChk('setShowPomodoro', cp.showPomodoro);
+  setChk('setShowGoalBar', cp.showGoalBar);
+  setChk('setShowTimeline', cp.showTimeline);
+  setChk('setShowHeatmap', cp.showHeatmap);
+  setVal('setReportingLabel', cp.reportingLabel);
+  setVal('setGoalMode', cp.goalMode);
+  setVal('setThemeBase', cp.themeBase);
+  setVal('setUiDensity', cp.uiDensity);
+  setVal('setAccentColor', cp.accentColor);
+  setVal('setWallpaper', cp.wallpaper);
+  setVal('setWallpaperBlur', cp.wallpaperBlur);
+  setVal('setWallpaperDim', cp.wallpaperDim);
+  previewAppearanceFromUI();
+}
+
+async function deleteCustomPreset(ev, id) {
+  if (ev) ev.stopPropagation();
+  draftCustomPresets = draftCustomPresets.filter(x => x.id !== id);
+  if (currentDraftPreset === id) currentDraftPreset = 'custom';
+  highlightPresetCard(currentDraftPreset);
+  renderCustomPresetsEditor();
+  const data = await mutate('POST', '/api/settings', { customPresets: draftCustomPresets, workflowPreset: currentDraftPreset });
+  if (data && lastData) lastData.settings = data.settings;
+}
+
+// 4. PER-PROJECT HOUR & BUDGET CAPS
+function getProjectBudgetEntry(projName) {
+  const map = lastData?.settings?.projectBudgets || {};
+  const ws = lastData?.settings?.activeWorkspace || 'default';
+  return map[`${ws}::${projName}`] || map[projName] || null;
+}
+
+function computeProjectTotalsInWorkspace(projName) {
+  let ms = 0;
+  let usd = 0;
+  (lastData?.logs || []).forEach(l => {
+    const { projName: lp } = parseTaskString(l.taskName);
+    if (lp === projName) {
+      ms += l.duration || 0;
+      usd += ((l.duration || 0) / 3600000) * (Number(l.rate) || 0);
+    }
+  });
+  (lastData?.parked || []).forEach(p => {
+    const { projName: pp } = parseTaskString(p.taskName);
+    if (pp === projName) {
+      ms += p.elapsedMs || 0;
+      usd += ((p.elapsedMs || 0) / 3600000) * (Number(p.rate) || 0);
+    }
+  });
+  if (activeState) {
+    const { projName: ap } = parseTaskString(activeState.taskName);
+    if (ap === projName) {
+      const el = getElapsedMs(activeState, Date.now());
+      ms += el;
+      usd += (el / 3600000) * (Number(activeState.rate) || 0);
+    }
+  }
+  return { ms, usd };
+}
+
+function buildProjectCapBadgeHtml(projName) {
+  const cap = getProjectBudgetEntry(projName);
+  if (!cap) return '';
+  const { ms, usd } = computeProjectTotalsInWorkspace(projName);
+  const showEarn = lastData?.settings?.showEarnings !== false;
+  let pct = 0;
+  let label = '';
+  if (Number(cap.hours) > 0) {
+    const usedHrs = ms / 3600000;
+    pct = Math.round((usedHrs / cap.hours) * 100);
+    label = `${usedHrs.toFixed(1).replace(/\.0$/, '')}/${cap.hours}h`;
+  } else if (showEarn && Number(cap.usd) > 0) {
+    pct = Math.round((usd / cap.usd) * 100);
+    label = `$${Math.round(usd)}/$${cap.usd}`;
+  } else {
+    return '';
+  }
+  const stateCls = pct >= 100 ? ' cap-over' : (pct >= 80 ? ' cap-warn' : '');
+  const barW = Math.min(100, Math.max(0, pct));
+  return `<span class="project-cap-pill${stateCls}" title="Project cap usage: ${pct}%"><span>${escapeHtml(label)}</span><span class="project-cap-track"><span class="project-cap-fill" style="width:${barW}%"></span></span></span>`;
+}
+
+function openProjectBudgetModal(projName) {
+  const cap = getProjectBudgetEntry(projName);
+  document.getElementById('budgetProjName').value = projName;
+  document.getElementById('budgetModalTitle').textContent = `Target / Cap — "${projName}"`;
+  document.getElementById('budgetHoursInput').value = cap?.hours > 0 ? cap.hours : '';
+  document.getElementById('budgetUsdInput').value = cap?.usd > 0 ? cap.usd : '';
+  document.getElementById('budgetModal').showModal();
+}
+
+async function saveProjectBudget() {
+  const projName = document.getElementById('budgetProjName').value;
+  if (!projName) return;
+  const hrs = Math.max(0, parseFloat(document.getElementById('budgetHoursInput').value) || 0);
+  const usd = Math.max(0, parseFloat(document.getElementById('budgetUsdInput').value) || 0);
+  const ws = lastData?.settings?.activeWorkspace || 'default';
+  const nextMap = { ...(lastData?.settings?.projectBudgets || {}) };
+  delete nextMap[projName];
+  if (hrs > 0 || usd > 0) nextMap[`${ws}::${projName}`] = { hours: hrs, usd };
+  else delete nextMap[`${ws}::${projName}`];
+  const data = await mutate('POST', '/api/settings', { projectBudgets: nextMap });
+  document.getElementById('budgetModal').close();
+  applyServerState(data, false);
+}
+
+async function clearProjectBudget() {
+  document.getElementById('budgetHoursInput').value = '';
+  document.getElementById('budgetUsdInput').value = '';
+  await saveProjectBudget();
+}
+
+// 5. PRINTABLE CLIENT INVOICE & TIMESHEET GENERATOR
+function saveTimesheetPartyPrefs() {
+  _safeStorageSet('localStorage', 'wt_ts_from', document.getElementById('tsFromInput')?.value || '');
+  _safeStorageSet('localStorage', 'wt_ts_to', document.getElementById('tsToInput')?.value || '');
+}
+
+function getFilteredTimesheetData() {
+  const projFilter = document.getElementById('tsProjectSelect')?.value || '__all__';
+  const period = document.getElementById('tsPeriodSelect')?.value || 'unreported';
+  const includeMoney = Boolean(document.getElementById('tsIncludeMoney')?.checked);
+  const now = new Date();
+  const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+  const weekDays = getWeekBoundaries(0);
+  const weekStart = weekDays[0].date.getTime();
+
+  const logs = (lastData?.logs || []).filter(l => {
+    const { projName } = parseTaskString(l.taskName);
+    if (projFilter !== '__all__' && projName !== projFilter) return false;
+    if (period === 'unreported' && l.reported) return false;
+    if (period === 'this_month' && l.startTime < thisMonthStart) return false;
+    if (period === 'last_month' && (l.startTime < lastMonthStart || l.startTime >= thisMonthStart)) return false;
+    if (period === 'this_week' && l.startTime < weekStart) return false;
+    return true;
+  }).sort((a, b) => a.startTime - b.startTime);
+
+  let totalMs = 0;
+  let totalUsd = 0;
+  const rows = logs.map(l => {
+    const { projName, specificTask } = parseTaskString(l.taskName);
+    const hrs = (l.duration || 0) / 3600000;
+    const rate = Number(l.rate) || 0;
+    const amt = hrs * rate;
+    totalMs += l.duration || 0;
+    totalUsd += amt;
+    return {
+      dateStr: new Date(l.startTime).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }),
+      project: maskText(projName),
+      task: maskText(specificTask || projName),
+      notes: maskText(l.notes || ''),
+      durationStr: formatTextDuration(l.duration || 0),
+      hoursDec: hrs.toFixed(2),
+      rate,
+      amt
+    };
+  });
+
+  const periodLabels = {
+    unreported: `Pending / ${document.getElementById('topUnrepLabel')?.textContent || 'Unreported'}`,
+    this_month: now.toLocaleDateString([], { month: 'long', year: 'numeric' }),
+    last_month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' }),
+    this_week: 'Current Week',
+    all: 'All Logged Sessions'
+  };
+
+  return {
+    rows,
+    totalMs,
+    totalHoursDec: (totalMs / 3600000).toFixed(2),
+    totalDurationStr: formatTextDuration(totalMs),
+    totalUsd,
+    includeMoney,
+    projFilter: projFilter === '__all__' ? 'All Projects' : maskText(projFilter),
+    periodLabel: periodLabels[period] || period,
+    fromName: (document.getElementById('tsFromInput')?.value || '').trim(),
+    toName: (document.getElementById('tsToInput')?.value || '').trim()
+  };
+}
+
+function openTimesheetModal() {
+  const projSel = document.getElementById('tsProjectSelect');
+  if (projSel) {
+    const projs = Array.from(new Set((lastData?.logs || []).map(l => parseTaskString(l.taskName).projName))).sort();
+    projSel.innerHTML = `<option value="__all__">All Projects (${projs.length})</option>` +
+      projs.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(maskText(p))}</option>`).join('');
+  }
+  const fromEl = document.getElementById('tsFromInput');
+  const toEl = document.getElementById('tsToInput');
+  if (fromEl) fromEl.value = _safeStorageGet('localStorage', 'wt_ts_from') || '';
+  if (toEl) toEl.value = _safeStorageGet('localStorage', 'wt_ts_to') || '';
+  const moneyChk = document.getElementById('tsIncludeMoney');
+  if (moneyChk) moneyChk.checked = lastData?.settings?.showEarnings !== false;
+  refreshTimesheetPreview();
+  document.getElementById('timesheetModal').showModal();
+}
+
+function refreshTimesheetPreview() {
+  const box = document.getElementById('timesheetPreviewBox');
+  if (!box) return;
+  const d = getFilteredTimesheetData();
+  if (d.rows.length === 0) {
+    box.innerHTML = `<div style="text-align:center; padding:22px; color:var(--text-muted);">No logged sessions match this filter.</div>`;
+    return;
+  }
+  const docTitle = d.includeMoney ? 'INVOICE / TIMESHEET' : 'WORK TIMESHEET';
+  const partiesHtml = (d.fromName || d.toName)
+    ? `<div class="ts-preview-sub">${d.fromName ? `From: <b>${escapeHtml(d.fromName)}</b>` : ''}${d.fromName && d.toName ? ' · ' : ''}${d.toName ? `To: <b>${escapeHtml(d.toName)}</b>` : ''}</div>`
+    : '';
+  const tableRows = d.rows
+    .map(r => `<tr>
+      <td>${escapeHtml(r.dateStr)}</td>
+      <td><b>${escapeHtml(r.project)}</b>${r.task !== r.project ? ` — ${escapeHtml(r.task)}` : ''}${r.notes ? `<div style="font-size:0.7rem;color:var(--text-muted);">${escapeHtml(r.notes)}</div>` : ''}</td>
+      <td class="num">${r.durationStr} (${r.hoursDec}h)</td>
+      ${d.includeMoney ? `<td class="num">$${r.rate.toFixed(2)}</td><td class="num">$${r.amt.toFixed(2)}</td>` : ''}
+    </tr>`)
+    .join('');
+  box.innerHTML = `
+    <div class="ts-preview-head">
+      <div>
+        <div class="ts-preview-title">${docTitle} — ${escapeHtml(d.projFilter)}</div>
+        <div class="ts-preview-sub">Period: ${escapeHtml(d.periodLabel)} · ${d.rows.length} ${d.rows.length === 1 ? 'session' : 'sessions'}</div>
+        ${partiesHtml}
+      </div>
+      <div class="ts-preview-sub">${new Date().toLocaleDateString()}</div>
+    </div>
+    <table class="ts-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Task &amp; Notes</th>
+          <th class="num">Hours</th>
+          ${d.includeMoney ? '<th class="num">Rate</th><th class="num">Amount</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+    <div class="ts-totals-bar">
+      <span>Total Time: ${d.totalDurationStr} (${d.totalHoursDec}h)</span>
+      ${d.includeMoney ? `<span style="color:var(--accent);">Total Due: $${d.totalUsd.toFixed(2)} USD</span>` : ''}
+    </div>
+  `;
+}
+
+function copyTimesheetMarkdown() {
+  const d = getFilteredTimesheetData();
+  if (d.rows.length === 0) return;
+  const lines = [
+    `# ${d.includeMoney ? 'Invoice & Timesheet' : 'Timesheet'} — ${d.projFilter}`,
+    `Period: ${d.periodLabel} | Generated: ${new Date().toLocaleDateString()}`
+  ];
+  if (d.fromName) lines.push(`From: ${d.fromName}`);
+  if (d.toName) lines.push(`Bill To: ${d.toName}`);
+  lines.push('');
+  if (d.includeMoney) {
+    lines.push('| Date | Project / Task | Notes | Hours | Rate | Amount |');
+    lines.push('| :--- | :--- | :--- | ---: | ---: | ---: |');
+    d.rows.forEach(r => {
+      lines.push(`| ${r.dateStr} | ${r.project}: ${r.task} | ${r.notes || '—'} | ${r.hoursDec}h | $${r.rate.toFixed(2)} | $${r.amt.toFixed(2)} |`);
+    });
+    lines.push(`| **Total** | | | **${d.totalHoursDec}h (${d.totalDurationStr})** | | **$${d.totalUsd.toFixed(2)}** |`);
+  } else {
+    lines.push('| Date | Project / Task | Notes | Duration |');
+    lines.push('| :--- | :--- | :--- | ---: |');
+    d.rows.forEach(r => {
+      lines.push(`| ${r.dateStr} | ${r.project}: ${r.task} | ${r.notes || '—'} | ${r.durationStr} (${r.hoursDec}h) |`);
+    });
+    lines.push(`| **Total** | | | **${d.totalDurationStr} (${d.totalHoursDec}h)** |`);
+  }
+  copyTextToClipboard(lines.join('\n'), 'Copied timesheet as Markdown');
+}
+
+function printTimesheetPdf() {
+  const d = getFilteredTimesheetData();
+  if (d.rows.length === 0) {
+    showUndoToast('No sessions to print for this filter', null);
+    return;
+  }
+  const frame = document.getElementById('timesheetPrintFrame');
+  if (!frame) return;
+  const docTitle = d.includeMoney ? 'INVOICE / TIMESHEET' : 'WORK TIMESHEET';
+  const rowsHtml = d.rows
+    .map(r => `<tr>
+      <td>${escapeHtml(r.dateStr)}</td>
+      <td><strong>${escapeHtml(r.project)}</strong>${r.task !== r.project ? ` — ${escapeHtml(r.task)}` : ''}${r.notes ? `<div class="note">${escapeHtml(r.notes)}</div>` : ''}</td>
+      <td class="num">${r.durationStr} (${r.hoursDec}h)</td>
+      ${d.includeMoney ? `<td class="num">$${r.rate.toFixed(2)}/hr</td><td class="num">$${r.amt.toFixed(2)}</td>` : ''}
+    </tr>`)
+    .join('');
+  const printHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(docTitle)} - ${escapeHtml(d.projFilter)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; padding: 32px 38px; margin: 0; }
+    .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111827; padding-bottom: 16px; margin-bottom: 20px; }
+    h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: 0.03em; }
+    .meta { font-size: 12.5px; color: #4b5563; line-height: 1.5; }
+    .parties { display: flex; gap: 40px; margin-bottom: 18px; font-size: 13px; }
+    .party-box strong { display: block; font-size: 11px; text-transform: uppercase; color: #6b7280; margin-bottom: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #4b5563; padding: 8px 8px; border-bottom: 1.5px solid #d1d5db; background: #f9fafb; }
+    td { padding: 8px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .note { font-size: 11.5px; color: #6b7280; margin-top: 2px; }
+    .totals { margin-top: 18px; display: flex; justify-content: flex-end; gap: 28px; font-size: 14px; font-weight: 700; padding-top: 12px; border-top: 2px solid #111827; }
+    @media print { body { padding: 12px 16px; } }
+  </style></head><body>
+    <div class="top">
+      <div><h1>${escapeHtml(docTitle)}</h1><div class="meta">Project: <strong>${escapeHtml(d.projFilter)}</strong> · Period: ${escapeHtml(d.periodLabel)}</div></div>
+      <div class="meta" style="text-align:right;">Date: ${new Date().toLocaleDateString()}<br>Sessions: ${d.rows.length}</div>
+    </div>
+    ${(d.fromName || d.toName) ? `<div class="parties">${d.fromName ? `<div class="party-box"><strong>From</strong>${escapeHtml(d.fromName)}</div>` : ''}${d.toName ? `<div class="party-box"><strong>Bill To</strong>${escapeHtml(d.toName)}</div>` : ''}</div>` : ''}
+    <table><thead><tr><th>Date</th><th>Project &amp; Task</th><th class="num">Hours</th>${d.includeMoney ? '<th class="num">Rate</th><th class="num">Amount</th>' : ''}</tr></thead><tbody>${rowsHtml}</tbody></table>
+    <div class="totals"><span>Total Hours: ${d.totalDurationStr} (${d.totalHoursDec}h)</span>${d.includeMoney ? `<span>Total Due: $${d.totalUsd.toFixed(2)} USD</span>` : ''}</div>
+  </body></html>`;
+
+  const fdoc = frame.contentWindow.document;
+  fdoc.open();
+  fdoc.write(printHtml);
+  fdoc.close();
+  setTimeout(() => {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+  }, 120);
 }

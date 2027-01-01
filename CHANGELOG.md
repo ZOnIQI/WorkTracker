@@ -2,6 +2,15 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.6.0] - 2026-12-26
+
+### Added
+- **Smart Idle / AFK Trim**: Detects when you return to the app after prolonged inactivity while a timer is running (configurable threshold, default `25m`, `0 = Off`) and offers a one-click idle-time trim with Undo.
+- **`Up Next` Quick Task Queue**: Plan upcoming tasks per workspace with optional hourly rate and relative deadline (`+1h` to `+4h`) and launch the next task in a single click.
+- **Printable Client Invoice & Timesheet Generator**: Filter by project and period (`Pending / Un-billed`, `This Month`, `Last Month`, `This Week`, or `All`), preview hours and totals, copy as Markdown, or print / save directly as a clean PDF.
+- **Saved Named Custom Presets**: Save your exact combination of theme, blurred wallpaper, density, and UI visibility toggles under custom preset names in **Settings → General**.
+- **Per-Project Hour & Budget Caps**: Set an optional hour or USD budget cap on any project header (`🎯`) to display a live usage pill and progress bar with 80% warning and 100% over-cap highlights.
+
 ## [2.5.0] - 2026-12-26
 
 ### Improved & Fixed

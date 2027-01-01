@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -135,6 +135,9 @@ const DEFAULT_SETTINGS = {
   wallpaperRev: 0,
   pomoSound: true,
   weekStartDay: 6,
+  idlePromptMins: 25,
+  customPresets: [],
+  projectBudgets: {},
   workspaces: [{ id: 'default', name: 'Work', preset: 'freelancer' }],
   activeWorkspace: 'default'
 };
@@ -165,6 +168,7 @@ function emptyState() {
   return {
     active: null,
     parked: [],
+    queue: [],
     logs: [],
     fxHistory: {},
     settings: { ...DEFAULT_SETTINGS },
@@ -227,6 +231,14 @@ function normalizeState(parsed) {
   settings.reportingLabel = settings.reportingLabel.trim().slice(0, 24);
   if (typeof settings.showEarnings !== 'boolean') settings.showEarnings = true;
   if (typeof settings.pomoSound !== 'boolean') settings.pomoSound = true;
+  settings.idlePromptMins = Math.max(0, Math.min(240, Number.isFinite(Number(settings.idlePromptMins)) ? Math.round(Number(settings.idlePromptMins)) : 25));
+  if (!Array.isArray(settings.customPresets)) settings.customPresets = [];
+  settings.customPresets = settings.customPresets
+    .filter(cp => cp && typeof cp === 'object' && typeof cp.id === 'string' && typeof cp.name === 'string')
+    .slice(0, 16);
+  if (!settings.projectBudgets || typeof settings.projectBudgets !== 'object' || Array.isArray(settings.projectBudgets)) {
+    settings.projectBudgets = {};
+  }
 
   logs.forEach(log => {
     if (typeof log.reported !== 'boolean') log.reported = false;
@@ -266,9 +278,21 @@ function normalizeState(parsed) {
       fxRate: Number(p.fxRate) > 0 ? Number(p.fxRate) : undefined
     }));
 
+  const rawQueue = Array.isArray(parsed?.queue) ? parsed.queue : [];
+  const queue = rawQueue
+    .filter(q => q && typeof q === 'object' && typeof q.taskName === 'string' && q.taskName.trim())
+    .map(q => ({
+      id: Number.isSafeInteger(q.id) ? q.id : Date.now() + Math.floor(Math.random() * 1000),
+      workspace: typeof q.workspace === 'string' && q.workspace.trim() ? q.workspace.trim() : 'default',
+      taskName: q.taskName.trim().slice(0, 140),
+      rate: typeof q.rate === 'number' && !isNaN(q.rate) && q.rate >= 0 ? q.rate : 0,
+      deadlineMins: typeof q.deadlineMins === 'number' && q.deadlineMins > 0 ? Math.floor(q.deadlineMins) : 0
+    }));
+
   return {
     active: parsed?.active || null,
     parked,
+    queue,
     logs,
     fxHistory,
     settings,
@@ -751,7 +775,7 @@ app.post('/api/settings', (req, res) => {
     displayCurrency, secondaryCurrency, fxMode, usdToEgp, streakMinMins,
     timerSide, forceMobileLayout, showTimeline, showHeatmap, showGoalBar, showPomodoro, showQuickTasks, showStatsBar, showReporting,
     showEarnings, reportingLabel, workflowPreset, themeBase, accentColor, uiDensity, pomoSound, weekStartDay, workspaces, activeWorkspace,
-    wallpaper, wallpaperBlur, wallpaperDim
+    wallpaper, wallpaperBlur, wallpaperDim, idlePromptMins, customPresets, projectBudgets
   } = req.body || {};
   if (typeof pomoWork === 'number' && pomoWork > 0) data.settings.pomoWork = pomoWork;
   if (typeof pomoRest === 'number' && pomoRest > 0) data.settings.pomoRest = pomoRest;
@@ -786,8 +810,29 @@ app.post('/api/settings', (req, res) => {
   if (typeof reportingLabel === 'string' && reportingLabel.trim()) {
     data.settings.reportingLabel = reportingLabel.trim().slice(0, 24);
   }
-  if (['freelancer', 'platform', 'focus', 'custom'].includes(workflowPreset)) {
-    data.settings.workflowPreset = workflowPreset;
+  if (typeof workflowPreset === 'string' && (['freelancer', 'platform', 'focus', 'custom'].includes(workflowPreset) || workflowPreset.startsWith('cp_'))) {
+    data.settings.workflowPreset = workflowPreset.slice(0, 48);
+  }
+  if (typeof idlePromptMins === 'number' && Number.isFinite(idlePromptMins)) {
+    data.settings.idlePromptMins = Math.max(0, Math.min(240, Math.round(idlePromptMins)));
+  }
+  if (Array.isArray(customPresets)) {
+    data.settings.customPresets = customPresets
+      .filter(cp => cp && typeof cp === 'object' && typeof cp.id === 'string' && typeof cp.name === 'string' && cp.name.trim())
+      .map(cp => ({ ...cp, id: String(cp.id).slice(0, 48), name: String(cp.name).trim().slice(0, 32) }))
+      .slice(0, 16);
+  }
+  if (projectBudgets && typeof projectBudgets === 'object' && !Array.isArray(projectBudgets)) {
+    const cleanedBudgets = {};
+    Object.entries(projectBudgets).forEach(([k, v]) => {
+      if (!v || typeof v !== 'object') return;
+      const hrs = Math.max(0, Number(v.hours) || 0);
+      const usd = Math.max(0, Number(v.usd) || 0);
+      if (hrs > 0 || usd > 0) {
+        cleanedBudgets[String(k).slice(0, 120)] = { hours: hrs, usd };
+      }
+    });
+    data.settings.projectBudgets = cleanedBudgets;
   }
   if (['dim', 'midnight', 'amoled', 'slate', 'light'].includes(themeBase)) {
     data.settings.themeBase = themeBase;
@@ -826,6 +871,9 @@ app.post('/api/settings', (req, res) => {
     });
     (data.parked || []).forEach(p => {
       if (!validIds.has(p.workspace || 'default')) p.workspace = 'default';
+    });
+    (data.queue || []).forEach(q => {
+      if (!validIds.has(q.workspace || 'default')) q.workspace = 'default';
     });
     data.settings.workspaces = cleaned;
   }
@@ -967,6 +1015,78 @@ app.post('/api/active-notes', (req, res) => {
     }
     saveData(data, true);
   }
+  res.json(data);
+});
+
+app.post('/api/queue', (req, res) => {
+  const { taskName, rate, deadlineMins } = req.body || {};
+  const cleanName = typeof taskName === 'string' ? taskName.trim().slice(0, 140) : '';
+  if (!cleanName) return res.status(400).json({ error: 'Task name is required' });
+  const data = readData();
+  if (!Array.isArray(data.queue)) data.queue = [];
+  data.queue.push({
+    id: Date.now() + Math.floor(Math.random() * 1000),
+    workspace: data.settings?.activeWorkspace || 'default',
+    taskName: cleanName,
+    rate: typeof rate === 'number' && !isNaN(rate) && rate >= 0 ? rate : 0,
+    deadlineMins: typeof deadlineMins === 'number' && deadlineMins > 0 ? Math.floor(deadlineMins) : 0
+  });
+  saveData(data, true);
+  res.json(data);
+});
+
+app.delete('/api/queue/:id', (req, res) => {
+  const parsedId = parseInt(req.params.id, 10);
+  const data = readData();
+  if (Array.isArray(data.queue)) {
+    data.queue = data.queue.filter(q => q.id !== parsedId);
+    saveData(data, true);
+  }
+  res.json(data);
+});
+
+app.post('/api/queue/:id/start', (req, res) => {
+  const parsedId = parseInt(req.params.id, 10);
+  const { timestamp, holdCurrent } = req.body || {};
+  const data = readData();
+  const now = timestamp || Date.now();
+  if (!Array.isArray(data.queue)) data.queue = [];
+  const idx = data.queue.findIndex(q => q.id === parsedId);
+  if (idx === -1) return res.status(404).json({ error: 'Queued task not found' });
+
+  const item = data.queue.splice(idx, 1)[0];
+  if (data.active) {
+    if (holdCurrent) parkActiveSession(data, now);
+    else finalizeActiveSession(data, now);
+  }
+
+  let resolvedRate = Number(item.rate) > 0 ? Number(item.rate) : 0;
+  if (!resolvedRate) {
+    const proj = item.taskName.includes(':') ? item.taskName.split(':')[0].trim() : getBaseTaskName(item.taskName);
+    const matchingLog = data.logs.find(l => {
+      const lp = l.taskName.includes(':') ? l.taskName.split(':')[0].trim() : getBaseTaskName(l.taskName);
+      return lp === proj && Number(l.rate) > 0;
+    });
+    if (matchingLog) resolvedRate = Number(matchingLog.rate);
+  }
+
+  const deadlineAt = Number(item.deadlineMins) > 0 ? Math.floor(now + Number(item.deadlineMins) * 60000) : 0;
+  data.active = {
+    workspace: item.workspace || data.settings?.activeWorkspace || 'default',
+    taskName: item.taskName,
+    startTime: now,
+    pausedMs: 0,
+    isPaused: false,
+    pauseStart: null,
+    priorDuration: 0,
+    notes: '',
+    limitMins: 0,
+    deadlineAt,
+    rate: resolvedRate,
+    fxRate: getEffectiveSnapshotFx(data),
+    id: now + 1
+  };
+  saveData(data);
   res.json(data);
 });
 
@@ -1274,12 +1394,37 @@ app.post('/api/rename', (req, res) => {
         if (proj === oldName) p.taskName = taskStr === oldName ? cleanNew : `${cleanNew}: ${taskStr}`;
       }
     });
+    (data.queue || []).forEach(q => {
+      const taskStr = String(q.taskName || '');
+      if (taskStr.includes(':')) {
+        const proj = taskStr.split(':')[0].trim();
+        const sub = taskStr.substring(taskStr.indexOf(':') + 1).trim();
+        if (proj === oldName) q.taskName = sub ? `${cleanNew}: ${sub}` : cleanNew;
+      } else {
+        const proj = getBaseTaskName(taskStr);
+        if (proj === oldName) q.taskName = taskStr === oldName ? cleanNew : `${cleanNew}: ${taskStr}`;
+      }
+    });
+    if (data.settings?.projectBudgets && oldName !== cleanNew) {
+      const activeWs = data.settings?.activeWorkspace || 'default';
+      const oldKey = `${activeWs}::${oldName}`;
+      const newKey = `${activeWs}::${cleanNew}`;
+      if (data.settings.projectBudgets[oldKey]) {
+        if (!data.settings.projectBudgets[newKey]) {
+          data.settings.projectBudgets[newKey] = data.settings.projectBudgets[oldKey];
+        }
+        delete data.settings.projectBudgets[oldKey];
+      }
+    }
   } else if (mode === 'task') {
     data.logs.forEach(l => {
       if (l.taskName === oldName) l.taskName = cleanNew;
     });
     (data.parked || []).forEach(p => {
       if (p.taskName === oldName) p.taskName = cleanNew;
+    });
+    (data.queue || []).forEach(q => {
+      if (q.taskName === oldName) q.taskName = cleanNew;
     });
   }
   saveData(data);
@@ -1674,9 +1819,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v47';
+    const CACHE = 'work-tracker-shell-v48';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=47', '/app.js?v=47'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=48', '/app.js?v=48'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {

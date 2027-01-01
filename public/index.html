@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=47">
+  <link rel="stylesheet" href="style.css?v=48">
 </head>
 <body>
   <div id="appWallpaperLayer" class="app-wallpaper-layer" aria-hidden="true"></div>
@@ -26,6 +26,9 @@
       </div>
       <div class="header-right">
         <button id="privacyToggleBtn" class="icon-action-btn" onclick="togglePrivacyMode()" title="Screenshot Privacy Mode (Alt+H)" aria-label="Toggle Privacy Mode"></button>
+        <button id="openTimesheetBtn" class="icon-action-btn" onclick="openTimesheetModal()" title="Printable Invoice &amp; Timesheet (PDF)" aria-label="Printable Invoice and Timesheet">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
+        </button>
         <button id="openManualBtn" class="icon-action-btn" onclick="openManualModal()" title="Log Past Session" aria-label="Log Past Session">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         </button>
@@ -167,6 +170,14 @@
           </div>
         </div>
 
+        <div id="idleTrimBanner" class="idle-trim-banner" style="display:none;">
+          <span id="idleTrimText">💤 Away for 25m — trim idle time?</span>
+          <div class="idle-trim-actions">
+            <button type="button" class="banner-link-btn" id="idleTrimFullBtn" onclick="applyDetectedIdleTrim()">−25m</button>
+            <button type="button" class="banner-link-btn" onclick="dismissIdleTrimBanner()">Keep</button>
+          </div>
+        </div>
+
         <div id="longRunningBanner" class="long-running-banner" style="display:none;">
           <span>Timer running for 4h+ — forgot to stop?</span>
           <button class="banner-link-btn" onclick="adjustTimerCustom(-60 / (parseInt(document.getElementById('customAdjustMins').value, 10) || 5))">−1h</button>
@@ -211,12 +222,34 @@
 
         <div id="parkedTasksContainer" class="parked-tasks-container" style="display:none;"></div>
 
+        <div id="upNextListContainer" class="upnext-list-container" style="display:none;"></div>
+
         <div class="pomo-compact-row">
           <button type="button" id="pomoToggleBtn" class="pomo-toggle-btn" onclick="togglePomoDrawer()" title="Pomodoro &amp; Break Timer">
             <span id="pomoDisplay">🍅 Pomodoro</span>
             <span id="pomoCountBadge" class="pomo-count-badge" style="display:none;">×0</span>
             <span class="pomo-caret">▾</span>
           </button>
+          <button type="button" id="queueToggleBtn" class="pomo-toggle-btn queue-toggle-btn" onclick="toggleQueueDrawer()" title="Plan your next tasks to start in one click">
+            <span>📋 Up Next</span>
+            <span id="queueCountBadge" class="pomo-count-badge" style="display:none;">0</span>
+            <span class="pomo-caret">▾</span>
+          </button>
+        </div>
+
+        <div id="upNextDrawer" class="upnext-drawer" style="display:none;">
+          <div class="upnext-add-row">
+            <input type="text" id="queueTaskInput" list="knownTasksDatalist" placeholder="Project: Next task..." autocomplete="off">
+            <input type="number" id="queueRateInput" class="queue-rate-inp" min="0" step="0.5" placeholder="$/h" title="Optional hourly rate">
+            <select id="queueDeadlineSelect" class="queue-dl-sel" title="Optional deadline once started">
+              <option value="0">No due</option>
+              <option value="60">+1h</option>
+              <option value="120">+2h</option>
+              <option value="180">+3h</option>
+              <option value="240">+4h</option>
+            </select>
+            <button type="button" class="deadline-apply-btn" onclick="addQueueItemFromUI()">+ Add</button>
+          </div>
         </div>
 
         <div class="pomo-pill" id="pomoWrap" style="display:none;">
@@ -326,6 +359,11 @@
           <span>No Money · Pure Time</span>
         </button>
       </div>
+      <div id="customPresetsList" class="custom-presets-list"></div>
+      <div class="fx-inline-row" style="margin-top:8px; margin-bottom:12px;">
+        <input type="text" id="newCustomPresetName" placeholder="Save current setup as preset (e.g., Night Coding)" maxlength="28" style="flex:1;">
+        <button type="button" class="btn btn-secondary" style="height:36px; padding:0 11px; font-size:0.76rem; white-space:nowrap;" onclick="saveCustomPresetFromUI()">Save Preset</button>
+      </div>
 
       <div class="settings-section-title">Workspaces (Optional)</div>
       <div id="workspacesList" class="workspaces-list"></div>
@@ -388,6 +426,10 @@
         <div class="form-group" style="margin-bottom:0;">
           <label for="setReportingLabel">Status Badge Label</label>
           <input type="text" id="setReportingLabel" maxlength="24" placeholder="Reported">
+        </div>
+        <div class="form-group" style="margin-bottom:0; grid-column: 1 / -1;">
+          <label for="setIdlePromptMins">Idle / AFK Trim Prompt (minutes away, 0 = Off)</label>
+          <input type="number" id="setIdlePromptMins" min="0" max="240" placeholder="25">
         </div>
       </div>
       <label class="checkbox-label" style="margin-bottom:8px; display:flex;">
@@ -730,6 +772,74 @@
 
   
 
-  <script src="app.js?v=47" defer></script>
+  <!-- Project Hour / Budget Cap Modal -->
+  <dialog id="budgetModal">
+    <div class="modal-header">
+      <h3 id="budgetModalTitle">Project Target / Cap</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('budgetModal').close()" aria-label="Close">✕</button>
+    </div>
+    <input type="hidden" id="budgetProjName">
+    <p style="font-size:0.79rem; color:var(--text-muted); margin-bottom:12px;">Track progress toward an agreed hour cap or client budget right on the project header. Leave blank or 0 to disable.</p>
+    <div class="stats-grid" style="margin-bottom:12px;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="budgetHoursInput">Hour Cap (hours)</label>
+        <input type="number" id="budgetHoursInput" min="0" step="0.5" placeholder="e.g. 15">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="budgetUsdInput">Budget Cap ($ USD)</label>
+        <input type="number" id="budgetUsdInput" min="0" step="10" placeholder="Optional">
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-subtle-modal" onclick="clearProjectBudget()">Clear Cap</button>
+      <button class="btn btn-subtle-modal" onclick="document.getElementById('budgetModal').close()">Cancel</button>
+      <button class="btn btn-start" onclick="saveProjectBudget()">Save Cap</button>
+    </div>
+  </dialog>
+
+  <!-- Printable Client Invoice & Timesheet Modal -->
+  <dialog id="timesheetModal" class="timesheet-modal">
+    <div class="modal-header">
+      <h3>Invoice &amp; Timesheet</h3>
+      <button class="icon-action-btn" onclick="document.getElementById('timesheetModal').close()" aria-label="Close">✕</button>
+    </div>
+    <div class="stats-grid" style="margin-bottom:10px;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="tsProjectSelect">Project</label>
+        <select id="tsProjectSelect" onchange="refreshTimesheetPreview()"></select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="tsPeriodSelect">Period / Status</label>
+        <select id="tsPeriodSelect" onchange="refreshTimesheetPreview()">
+          <option value="unreported">Pending / Un-billed Only</option>
+          <option value="this_month">This Month</option>
+          <option value="last_month">Last Month</option>
+          <option value="this_week">This Week</option>
+          <option value="all">All Logged Sessions</option>
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="tsFromInput">From (Your Name / Studio)</label>
+        <input type="text" id="tsFromInput" placeholder="Optional" oninput="saveTimesheetPartyPrefs(); refreshTimesheetPreview()">
+      </div>
+      <div class="form-group" style="margin-bottom:0;">
+        <label for="tsToInput">Bill To (Client / Organization)</label>
+        <input type="text" id="tsToInput" placeholder="Optional" oninput="saveTimesheetPartyPrefs(); refreshTimesheetPreview()">
+      </div>
+    </div>
+    <label class="checkbox-label" style="margin-bottom:10px; display:flex;">
+      <input type="checkbox" id="tsIncludeMoney" class="session-checkbox" checked onchange="refreshTimesheetPreview()">
+      <span>Include hourly rates &amp; total amount due</span>
+    </label>
+    <div id="timesheetPreviewBox" class="timesheet-preview-box"></div>
+    <div class="modal-actions" style="margin-top:12px;">
+      <button type="button" class="btn btn-subtle-modal" onclick="copyTimesheetMarkdown()">Copy Markdown</button>
+      <button type="button" class="btn btn-start" onclick="printTimesheetPdf()">🖨 Print / Save as PDF</button>
+    </div>
+  </dialog>
+
+  <iframe id="timesheetPrintFrame" style="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;" aria-hidden="true"></iframe>
+
+  <script src="app.js?v=48" defer></script>
 </body>
 </html>
