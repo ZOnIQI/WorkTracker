@@ -951,6 +951,212 @@ body.mini-mode .deadline-drawer {
   flex: 1;
 }
 
+/* --- PAUSED SMART OPTIONS & ON-HOLD (PARKED TASKS) TRAY --- */
+.paused-extra-actions {
+  width: 100%;
+  margin-top: 8px;
+  display: flex;
+}
+
+.btn-hold-switch {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px dashed var(--accent);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-hold-switch:hover {
+  border-style: solid;
+  background: var(--accent);
+  color: #fff;
+}
+
+.parked-tasks-container {
+  width: 100%;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.parked-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+.parked-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  transition: border-color 0.15s ease;
+}
+
+.parked-item:hover {
+  border-color: var(--accent);
+}
+
+.parked-item.parked-overdue {
+  border-color: var(--red-hover);
+  background: rgba(218, 54, 51, 0.12);
+}
+
+.parked-item.parked-warning {
+  border-color: var(--amber);
+  background: var(--amber-glow);
+}
+
+.parked-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.parked-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.parked-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.parked-elapsed {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.parked-deadline-line {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.parked-deadline-line.is-warning {
+  color: var(--amber);
+}
+
+.parked-deadline-line.is-overdue {
+  color: var(--red-hover);
+}
+
+.parked-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.parked-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.parked-btn.resume-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.parked-btn.resume-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.parked-btn.complete-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.parked-btn.discard-btn {
+  padding: 4px 6px;
+  color: var(--text-muted);
+}
+
+.parked-btn.discard-btn:hover {
+  border-color: var(--red-hover);
+  color: var(--red-hover);
+}
+
+.session-deadline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.session-deadline-pill.is-warning {
+  border-color: var(--amber);
+  background: var(--amber-glow);
+  color: var(--text);
+}
+
+.session-deadline-pill.is-overdue {
+  border-color: var(--red-hover);
+  background: rgba(218, 54, 51, 0.16);
+  color: var(--red-hover);
+}
+
+body.mini-mode .paused-extra-actions,
+body.mini-mode .parked-tasks-container {
+  display: none !important;
+}
+
+
 /* Search & Filter Bar */
 .filter-bar {
   display: flex;

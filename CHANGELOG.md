@@ -2,6 +2,13 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.3.0] - 2026-12-26
+
+### Added
+- **Smart Pause Flow & On-Hold Tasks (`📌 Hold Task & Switch`)**: Clicking **Pause** now reveals a one-click **Hold Task & Switch to Another** action that parks the current task (preserving its exact elapsed time, notes, rate, time cap, and live deadline) and frees the timer to start a different task.
+- **On-Hold Multi-Tasking Tray**: Parked tasks stay visible inside the timer card with live wall-clock deadline countdowns, background 15-minute/overdue alerts, one-click **Swap / Resume**, direct **Complete & Log (`✓`)**, and **Discard with Undo**.
+- **Persistent Task Deadlines**: Deadlines and time caps are now saved in `db.json` across logged sessions, automatically restored when clicking **Continue (`▶`)** or restarting an unreported task with an active deadline, and displayed as due-time badges on unreported sessions.
+
 ## [2.2.0] - 2026-12-25
 
 ### Added

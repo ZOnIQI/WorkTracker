@@ -943,6 +943,209 @@ function checkTaskDeadlineBanner(active) {
   btn.classList.toggle('open', isDeadlineDrawerOpen);
 }
 
+
+function getParkedDeadlineInfo(deadlineAt, now) {
+  const ts = Number(deadlineAt) || 0;
+  if (ts <= 0) return null;
+  const rem = ts - now;
+  const dueLabel = formatDeadlineClock(ts);
+  if (rem <= 0) {
+    return {
+      state: 'overdue',
+      text: `🚨 Overdue +${formatDeadlineSpan(Math.abs(rem))} (Due ${dueLabel})`,
+      dueLabel,
+      rem
+    };
+  }
+  if (rem <= 15 * 60000) {
+    return {
+      state: 'warning',
+      text: `⚠️ Due ${dueLabel} · ${formatDeadlineSpan(rem)} left`,
+      dueLabel,
+      rem
+    };
+  }
+  return {
+    state: 'normal',
+    text: `⏳ Due ${dueLabel} · ${formatDeadlineSpan(rem)} left`,
+    dueLabel,
+    rem
+  };
+}
+
+function renderParkedTasks(parkedList, hasActive) {
+  const container = document.getElementById('parkedTasksContainer');
+  if (!container) return;
+  const list = Array.isArray(parkedList) ? parkedList : [];
+  if (list.length === 0) {
+    container.style.display = 'none';
+    container.innerHTML = '';
+    container.dataset.sig = '';
+    return;
+  }
+
+  container.style.display = 'flex';
+  const now = Date.now();
+  const sig = `${Boolean(hasActive)}|${isPrivacyMode}|` + list.map(p => `${p.id}:${p.taskName}:${p.elapsedMs}:${p.deadlineAt}`).join('||');
+  if (container.dataset.sig !== sig) {
+    container.dataset.sig = sig;
+    const resumeLabel = hasActive ? '⇄ Swap' : '▶ Resume';
+    const resumeTitle = hasActive
+      ? 'Put current task on hold and switch back to this task'
+      : 'Resume this task';
+    const rowsHtml = list
+      .map(p => {
+        const dl = getParkedDeadlineInfo(p.deadlineAt, now);
+        const stateCls = dl ? (dl.state === 'overdue' ? ' parked-overdue' : (dl.state === 'warning' ? ' parked-warning' : '')) : '';
+        const dlCls = dl ? (dl.state === 'overdue' ? ' is-overdue' : (dl.state === 'warning' ? ' is-warning' : '')) : '';
+        const dlHtml = dl
+          ? `<div class="parked-deadline-line${dlCls}" data-parked-dl="${p.id}">${escapeHtml(dl.text)}</div>`
+          : '';
+        return `
+          <div class="parked-item${stateCls}" data-parked-card="${p.id}">
+            <div class="parked-info">
+              <div class="parked-title-row">
+                <span class="parked-name" title="${escapeHtml(maskText(p.taskName))}">${escapeHtml(maskText(p.taskName))}</span>
+                <span class="parked-elapsed">${formatHMS(p.elapsedMs || 0)}</span>
+              </div>
+              ${dlHtml}
+            </div>
+            <div class="parked-actions">
+              <button type="button" class="parked-btn resume-btn" onclick="unparkTask(${p.id})" title="${resumeTitle}">${resumeLabel}</button>
+              <button type="button" class="parked-btn complete-btn" onclick="completeParkedTask(${p.id})" title="Complete &amp; log this task">✓</button>
+              <button type="button" class="parked-btn discard-btn" onclick="discardParkedTask(${p.id})" title="Discard on-hold task">×</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+    container.innerHTML = `
+      <div class="parked-header">
+        <span>📌 On Hold (${list.length})</span>
+        <span>${hasActive ? 'Swap anytime' : 'Ready to resume'}</span>
+      </div>
+      ${rowsHtml}
+    `;
+  } else {
+    updateParkedDeadlinesLive();
+  }
+}
+
+function updateParkedDeadlinesLive() {
+  const now = Date.now();
+  // Check alerts across all workspaces in rawServerData so no deadline is missed
+  const allParked = Array.isArray(rawServerData?.parked) ? rawServerData.parked : (lastData?.parked || []);
+  allParked.forEach(p => {
+    const dlTs = Number(p.deadlineAt) || 0;
+    if (dlTs <= 0) return;
+    const rem = dlTs - now;
+    const dueLabel = formatDeadlineClock(dlTs);
+    const key = `${p.id}_${dlTs}`;
+    const warnThresholdMs = 15 * 60000;
+    if (rem <= 0) {
+      if (lastReachedDeadlineKey !== key) {
+        lastReachedDeadlineKey = key;
+        notifyUser('On-Hold Task Deadline Reached!', `Deadline (${dueLabel}) reached for "${maskText(p.taskName)}" (On Hold).`, true);
+      }
+    } else if (rem <= warnThresholdMs) {
+      const initialSpan = deadlineInitialSpanMs[key];
+      const shouldChime = initialSpan === undefined || initialSpan > warnThresholdMs;
+      if (shouldChime && lastWarnedDeadlineKey !== key) {
+        lastWarnedDeadlineKey = key;
+        playAlertChime(false);
+        notifyUser('On-Hold Deadline Approaching', `${Math.max(1, Math.ceil(rem / 60000))}m left for "${maskText(p.taskName)}" (Due ${dueLabel}).`, false);
+      }
+    }
+  });
+
+  // Update visible DOM labels in place without rebuilding buttons
+  const visibleParked = lastData?.parked || [];
+  visibleParked.forEach(p => {
+    const dlEl = document.querySelector(`[data-parked-dl="${p.id}"]`);
+    const cardEl = document.querySelector(`[data-parked-card="${p.id}"]`);
+    if (!dlEl || !cardEl) return;
+    const dl = getParkedDeadlineInfo(p.deadlineAt, now);
+    if (!dl) return;
+    dlEl.textContent = dl.text;
+    dlEl.classList.toggle('is-warning', dl.state === 'warning');
+    dlEl.classList.toggle('is-overdue', dl.state === 'overdue');
+    cardEl.classList.toggle('parked-warning', dl.state === 'warning');
+    cardEl.classList.toggle('parked-overdue', dl.state === 'overdue');
+  });
+}
+
+async function parkCurrentTask() {
+  if (!activeState) return;
+  const notes = isPrivacyMode
+    ? activeState.notes
+    : (document.getElementById('activeNotes')?.value ?? activeState.notes);
+  const taskName = isPrivacyMode
+    ? activeState.taskName
+    : (document.getElementById('taskInput')?.value.trim() || activeState.taskName);
+  const heldName = maskText(taskName);
+  const data = await mutate('POST', '/api/park', { timestamp: Date.now(), notes, taskName });
+  if (pomoState === 'work' || pomoState === 'nagWork') {
+    pomoState = 'idle';
+    pomoEndTime = 0;
+    savePomo(true, false);
+    updatePomoUI();
+  }
+  savedDraftTaskInput = '';
+  const input = document.getElementById('taskInput');
+  if (input && !isPrivacyMode) input.value = '';
+  applyServerState(data, false);
+  showUndoToast(`Put "${heldName}" on hold — ready for another task`, null);
+  if (input && !isPrivacyMode) {
+    setTimeout(() => input.focus(), 40);
+  }
+}
+
+async function unparkTask(id) {
+  let notes, taskName;
+  if (activeState) {
+    notes = isPrivacyMode
+      ? activeState.notes
+      : (document.getElementById('activeNotes')?.value ?? activeState.notes);
+    taskName = isPrivacyMode
+      ? activeState.taskName
+      : (document.getElementById('taskInput')?.value.trim() || activeState.taskName);
+  }
+  const data = await mutate('POST', '/api/unpark', {
+    id,
+    timestamp: Date.now(),
+    notes,
+    taskName
+  });
+  applyServerState(data, false);
+}
+
+async function completeParkedTask(id) {
+  const target = (lastData?.parked || []).find(p => p.id === id);
+  const data = await mutate('POST', `/api/parked/${id}/complete`, { timestamp: Date.now() });
+  if (target?.taskName) {
+    const { projName } = parseTaskString(target.taskName);
+    expandedProjects.add('unrep_proj_' + projName);
+    expandedProjects.add('unrep_task_' + target.taskName);
+    saveExpandedState();
+  }
+  applyServerState(data, false);
+  if (target) {
+    showUndoToast(`Logged "${maskText(target.taskName)}"`, null);
+  }
+}
+
+async function discardParkedTask(id) {
+  const target = (lastData?.parked || []).find(p => p.id === id);
+  if (!target) return;
+  const snapshot = { ...target };
+  const data = await mutate('POST', `/api/parked/${id}/discard`);
+  applyServerState(data, true);
+  showUndoToast(`Discarded on-hold task "${maskText(snapshot.taskName)}"`, async () => {
+    const restored = await mutate('POST', '/api/parked/restore', { item: snapshot });
+    applyServerState(restored, true);
+  });
+}
+
 // --- API & STATE ---
 async function fetchState() {
   let data = null;
@@ -970,7 +1173,8 @@ function buildScopedState(data) {
   const activeWs = data.settings?.activeWorkspace || 'default';
   if (wsList.length <= 1) return data;
   const filteredLogs = (data.logs || []).filter(l => (l.workspace || 'default') === activeWs);
-  return { ...data, logs: filteredLogs };
+  const filteredParked = (data.parked || []).filter(p => (p.workspace || 'default') === activeWs);
+  return { ...data, logs: filteredLogs, parked: filteredParked };
 }
 
 function applyServerState(data, metaOnly = false) {
@@ -1240,8 +1444,18 @@ function renderStats(active, allLogs) {
 
   const todayDate = new Date();
   const currentWeekDays = getWeekBoundaries(0);
+  const parkedVirtualLogs = (lastData?.parked || []).map(p => ({
+    taskName: p.taskName,
+    startTime: p.originalStartTime || p.parkedAt || Date.now(),
+    endTime: p.parkedAt || Date.now(),
+    duration: p.elapsedMs || 0,
+    rate: Number(p.rate) || 0,
+    fxRate: p.fxRate,
+    reported: false
+  }));
+  const combinedLogs = [...allLogs, ...parkedVirtualLogs];
 
-  allLogs.forEach(log => {
+  combinedLogs.forEach(log => {
     const r = Number(log.rate) || 0;
     totalMs += log.duration;
     const tOv = getOverlapMsForDay(log.startTime, log.endTime, log.duration, todayDate);
@@ -1291,7 +1505,7 @@ function renderStats(active, allLogs) {
 
   lastComputedTodayMs = todayMs;
   lastComputedUnrepMs = unreportedMs;
-  renderTodayTimeline(active, allLogs, todayMs);
+  renderTodayTimeline(active, combinedLogs, todayMs);
   renderRecentTaskQuickChips(active, allLogs);
 
   const goalMode = lastData?.settings?.goalMode || 'money';
@@ -1565,6 +1779,7 @@ setInterval(() => {
     if (lastData) renderStats(activeState, lastData.logs);
   }
   checkTaskDeadlineBanner(activeState);
+  updateParkedDeadlinesLive();
 }, 1000);
 
 // --- RENDER ---
@@ -1660,6 +1875,7 @@ function render(data, metaOnly = false) {
     const elapsedNow = getElapsedMs(data.active, Date.now());
     display.textContent = formatHMS(elapsedNow);
 
+    const pausedExtra = document.getElementById('pausedExtraActions');
     if (data.active.isPaused) {
       mainCard.classList.remove('is-running');
       mainCard.classList.add('is-paused');
@@ -1667,9 +1883,10 @@ function render(data, metaOnly = false) {
         headerDot.className = `status-dot paused ${!isServerConnected ? 'offline' : ''}`;
         headerDot.title = 'Timer Paused';
       }
-      pauseResumeBtn.textContent = 'Resume';
+      pauseResumeBtn.textContent = '▶ Resume';
       pauseResumeBtn.className = 'btn btn-start';
       pausedBadge.style.display = 'block';
+      if (pausedExtra) pausedExtra.style.display = 'flex';
       updateDocumentTitle(data.active);
       releaseWakeLock();
     } else {
@@ -1682,10 +1899,13 @@ function render(data, metaOnly = false) {
       pauseResumeBtn.textContent = 'Pause';
       pauseResumeBtn.className = 'btn btn-pause';
       pausedBadge.style.display = 'none';
+      if (pausedExtra) pausedExtra.style.display = 'none';
       updateDocumentTitle(data.active);
       acquireWakeLock();
     }
   } else {
+    const pausedExtra = document.getElementById('pausedExtraActions');
+    if (pausedExtra) pausedExtra.style.display = 'none';
     mainCard.classList.remove('is-running', 'is-paused');
     if (headerDot) {
       headerDot.className = `status-dot ${!isServerConnected ? 'offline' : ''}`;
@@ -1719,6 +1939,7 @@ function render(data, metaOnly = false) {
     releaseWakeLock();
   }
 
+  renderParkedTasks(data.parked, Boolean(data.active));
   updatePomoUI();
   renderStats(data.active, data.logs);
 
@@ -1780,6 +2001,15 @@ function renderSessionRows(sessions, isReported) {
         const noteHtml = sess.notes
           ? `<div class="session-note" data-action="copy-note" data-id="${sess.id}" title="Click to copy note / Task ID">${escapeHtml(maskText(sess.notes))}</div>`
           : '';
+        let deadlineBadgeHtml = '';
+        if (!isReported && Number(sess.deadlineAt) > 0) {
+          const dl = getParkedDeadlineInfo(sess.deadlineAt, Date.now());
+          if (dl) {
+            const cls = dl.state === 'overdue' ? ' is-overdue' : (dl.state === 'warning' ? ' is-warning' : '');
+            const icon = dl.state === 'overdue' ? '🚨' : (dl.state === 'warning' ? '⚠️' : '⏰');
+            deadlineBadgeHtml = `<span class="session-deadline-pill${cls}" title="${escapeHtml(dl.text)}">${icon} Due ${escapeHtml(dl.dueLabel)}</span>`;
+          }
+        }
         return `
           <div class="session-row ${isReported ? 'reported' : ''}">
             <div class="session-left">
@@ -1792,7 +2022,7 @@ function renderSessionRows(sessions, isReported) {
                 ${isReported ? 'checked' : ''}
               >
               <div class="session-meta">
-                <span class="session-time">${dateStr} · ${start} – ${end}</span>
+                <span class="session-time">${dateStr} · ${start} – ${end}${deadlineBadgeHtml}</span>
                 ${noteHtml}
               </div>
             </div>
@@ -2687,6 +2917,7 @@ async function startTimer() {
     taskName,
     rate,
     deadlineAt,
+    holdCurrent: Boolean(activeState && activeState.isPaused),
     clientId: now,
     timestamp: now
   });
@@ -2824,6 +3055,7 @@ async function startSpecificTask(fullTaskName) {
   const data = await mutate('POST', '/api/start', {
     taskName: fullTaskName,
     rate,
+    holdCurrent: Boolean(activeState && activeState.isPaused),
     clientId: Date.now(),
     timestamp: Date.now()
   });
@@ -2833,6 +3065,7 @@ async function startSpecificTask(fullTaskName) {
 async function continueSession(id) {
   const data = await mutate('POST', '/api/continue', {
     logId: id,
+    holdCurrent: Boolean(activeState && activeState.isPaused),
     timestamp: Date.now()
   });
   applyServerState(data, false);
@@ -3720,6 +3953,15 @@ function updateCurrencyAndPlanUI(active, allLogs, todayMs, unreportedMs) {
   const s = lastData?.settings || {};
   const todayDate = new Date();
   let todayUsd = 0, todayEgp = 0, unrepUsd = 0, unrepEgp = 0;
+  const parkedVirtual = (lastData?.parked || []).map(p => ({
+    startTime: p.originalStartTime || p.parkedAt || Date.now(),
+    endTime: p.parkedAt || Date.now(),
+    duration: p.elapsedMs || 0,
+    rate: Number(p.rate) || 0,
+    fxRate: p.fxRate,
+    reported: false
+  }));
+  allLogs = [...(allLogs || []), ...parkedVirtual];
 
   (allLogs || []).forEach(log => {
     const r = Number(log.rate) || 0;
