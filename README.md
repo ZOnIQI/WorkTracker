@@ -35,13 +35,13 @@ Runs with a **single dependency (`express`)**, stores everything in a clean loca
 ### Option 1: Standalone Windows Desktop App (No Server Needed)
 Best if you want Work Tracker running locally on your PC with zero manual Node.js setup.
 
-1. Download **`WorkTracker-Desktop-v2.7.0.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
-2. Double-click **`windows\Setup-WorkTracker.bat`**.
-   - Automatically downloads portable Node.js LTS inside the app folder (no system-wide install).
-   - Installs `express` and creates a **Work Tracker** Start Menu shortcut with a custom icon.
-3. Launch **Work Tracker** from the Start Menu. Right-click the System Tray icon to enable **Start with Windows (Silent Tray)** or **Allow Phone on Wi-Fi (LAN)**.
+1. Download **`WorkTracker-Desktop-v2.7.1.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
+2. Double-click **`Start-WorkTracker.bat`** (or **`windows\Setup-WorkTracker.bat`**).
+   - Automatically downloads portable Node.js LTS inside the app folder on first run (no system-wide install).
+   - Installs `express` and creates a VBS-free **Work Tracker** Start Menu shortcut with a custom icon.
+3. Launch **Work Tracker** anytime from the Start Menu or `Start-WorkTracker.bat`. Right-click the System Tray icon to enable **Start with Windows (Silent Tray)** or **Allow Phone on Wi-Fi (LAN)**.
 
-> **Updating later:** Copy the new `server.js`, `package.json`, `public/`, and `windows/` files over your existing folder — your `db.json`, `config.json`, and `node/` folder remain untouched.
+> **Updating an existing Desktop folder:** Extract and overwrite the new files (`Start-WorkTracker.bat`, `server.js`, `package.json`, `public/`, and `windows/`) into your existing folder, then run **`windows\Setup-WorkTracker.bat`** once — your `db.json`, `config.json`, `backups/`, and `node/` runtime remain completely untouched while your Start Menu shortcut and running local server refresh automatically.
 
 ---
 
@@ -64,7 +64,7 @@ docker compose up -d
 Set `WT_BACKUP_PASSWORD` in your environment or `.env` file to automatically encrypt scheduled/automatic backups into `./data/backups/*.wtbak`.
 
 #### C) Connect from Windows with the Thin Tray Client (< 30 KB)
-1. Download **`WorkTracker-ServerClient-v2.7.0.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
+1. Download **`WorkTracker-ServerClient-v2.7.1.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
 2. Double-click **`Setup-ServerClient.bat`**, enter your server URL (e.g., `http://192.168.1.100:1234` or your Tailscale/domain URL), and click **Save & Connect**.
 3. Zero Node.js, zero local server — opens your hosted Work Tracker in a dedicated app window with a System Tray icon and optional **Start with Windows (Silent Tray)**.
 

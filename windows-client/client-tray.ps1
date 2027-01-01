@@ -10,9 +10,12 @@ $ClientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigFile = Join-Path $ClientDir 'config.json'
 $IconPath = Join-Path $ClientDir 'worktracker.ico'
 $ProfileDir = Join-Path $ClientDir 'profile'
-$LaunchVbs = Join-Path $ClientDir 'launch-client.vbs'
-$RunRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$RunRegName = 'WorkTrackerV2Client'
+$TrayPs1 = Join-Path $ClientDir 'client-tray.ps1'
+$PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
+$StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
+$LegacyRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$LegacyRunName = 'WorkTrackerV2Client'
 
 function Get-ServerUrl {
     if (Test-Path $ConfigFile) {
@@ -90,7 +93,9 @@ function Find-AppBrowser {
         (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
         (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
         (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser\Applicationrave.exe')
+        (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser\Application\brave.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'BraveSoftware\Brave-Browser\Application\brave.exe'),
+        (Join-Path $env:LOCALAPPDATA 'BraveSoftware\Brave-Browser\Application\brave.exe')
     )
     foreach ($p in $candidates) {
         if ($p -and (Test-Path $p)) { return $p }
@@ -119,23 +124,42 @@ function Open-ServerWindow {
     }
 }
 
-function Test-AutoStartEnabled {
+function Set-AutoStartEnabled {
+    param([bool]$Enable)
     try {
-        $val = Get-ItemPropertyValue -Path $RunRegPath -Name $RunRegName -ErrorAction Stop
-        return [bool]$val
-    } catch {
-        return $false
+        if ($null -ne (Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue)) {
+            Remove-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
+        }
+    } catch {}
+    if ($Enable) {
+        $WshShell = New-Object -ComObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut($StartupLnk)
+        $Shortcut.TargetPath = $PsExe
+        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+        $Shortcut.WorkingDirectory = $ClientDir
+        $Shortcut.WindowStyle = 7
+        $Shortcut.Description = 'Work Tracker v2 (Server Tray Client Auto-Start)'
+        if (Test-Path $IconPath) {
+            $Shortcut.IconLocation = "$IconPath,0"
+        }
+        $Shortcut.Save()
+    } else {
+        if (Test-Path $StartupLnk) {
+            Remove-Item -LiteralPath $StartupLnk -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
-function Set-AutoStartEnabled {
-    param([bool]$Enable)
-    if ($Enable) {
-        $cmd = "wscript.exe `"$LaunchVbs`" -Silent"
-        Set-ItemProperty -Path $RunRegPath -Name $RunRegName -Value $cmd
-    } else {
-        Remove-ItemProperty -Path $RunRegPath -Name $RunRegName -ErrorAction SilentlyContinue
-    }
+function Test-AutoStartEnabled {
+    if (Test-Path $StartupLnk) { return $true }
+    try {
+        $legacy = Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
+        if ($null -ne $legacy) {
+            Set-AutoStartEnabled -Enable $true
+            return $true
+        }
+    } catch {}
+    return $false
 }
 
 # Single-instance check

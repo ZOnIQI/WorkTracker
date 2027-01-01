@@ -5,7 +5,13 @@ Add-Type -AssemblyName System.Drawing
 $ClientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigFile = Join-Path $ClientDir 'config.json'
 $IconPath = Join-Path $ClientDir 'worktracker.ico'
-$LaunchVbs = Join-Path $ClientDir 'launch-client.vbs'
+$TrayPs1 = Join-Path $ClientDir 'client-tray.ps1'
+$PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
+
+Get-ChildItem -Path $ClientDir -Filter '*.ps1' -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+$oldVbs = Join-Path $ClientDir 'launch-client.vbs'
+if (Test-Path $oldVbs) { Remove-Item -LiteralPath $oldVbs -Force -ErrorAction SilentlyContinue }
 
 function Show-UrlDialog {
     param([string]$InitialUrl)
@@ -83,21 +89,52 @@ if ($url -notmatch '^https?://') {
 $cfgJson = @{ serverUrl = $url } | ConvertTo-Json -Depth 3
 Set-Content -Path $ConfigFile -Value $cfgJson -Encoding UTF8
 
-# Create Start Menu shortcut
+# Stop any running client tray instance from this folder before relaunching
+try {
+    $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -ieq 'powershell.exe' -and $_.CommandLine -and ($_.CommandLine.IndexOf($ClientDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -and $_.ProcessId -ne $PID
+    }
+    foreach ($p in $procs) {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    if ($procs) { Start-Sleep -Milliseconds 400 }
+} catch {}
+
+# Create VBS-free Start Menu shortcut
 $StartMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $ShortcutPath = Join-Path $StartMenuDir 'Work Tracker.lnk'
 $WshShell = New-Object -ComObject WScript.Shell
 $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-$Shortcut.TargetPath = 'wscript.exe'
-$Shortcut.Arguments = "`"$LaunchVbs`""
+$Shortcut.TargetPath = $PsExe
+$Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`""
 $Shortcut.WorkingDirectory = $ClientDir
+$Shortcut.WindowStyle = 7
 $Shortcut.Description = 'Work Tracker v2 (Server Tray Client)'
 if (Test-Path $IconPath) {
     $Shortcut.IconLocation = "$IconPath,0"
 }
 $Shortcut.Save()
 
+# Migrate legacy Registry Run autorun if present
+try {
+    $OldRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $OldRunProp = Get-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2Client' -ErrorAction SilentlyContinue
+    $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
+    if ($null -ne $OldRunProp) {
+        Remove-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2Client' -ErrorAction SilentlyContinue
+        $StCut = $WshShell.CreateShortcut($StartupLnk)
+        $StCut.TargetPath = $PsExe
+        $StCut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+        $StCut.WorkingDirectory = $ClientDir
+        $StCut.WindowStyle = 7
+        $StCut.Description = 'Work Tracker v2 (Server Tray Client Auto-Start)'
+        if (Test-Path $IconPath) { $StCut.IconLocation = "$IconPath,0" }
+        $StCut.Save()
+    }
+} catch {}
+
 Write-Host "Saved server URL: $url" -ForegroundColor Green
 Write-Host "Start Menu shortcut created: $ShortcutPath" -ForegroundColor Green
 Write-Host 'Launching Work Tracker tray client...' -ForegroundColor Cyan
-Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$LaunchVbs`""
+$launchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$TrayPs1`"")
+Start-Process -FilePath $PsExe -WorkingDirectory $ClientDir -WindowStyle Hidden -ArgumentList $launchArgs

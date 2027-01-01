@@ -8,15 +8,18 @@ Add-Type -AssemblyName System.Drawing
 
 $WinDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppRoot = Split-Path -Parent $WinDir
-$NodeExe = Join-Path $AppRoot 'node
-ode.exe'
+$NodeDir = Join-Path $AppRoot 'node'
+$NodeExe = Join-Path $NodeDir 'node.exe'
 $ServerJs = Join-Path $AppRoot 'server.js'
 $ConfigFile = Join-Path $AppRoot 'config.json'
 $IconPath = Join-Path $WinDir 'worktracker.ico'
 $ProfileDir = Join-Path $WinDir 'profile'
-$TrayVbs = Join-Path $WinDir 'launch-tray.vbs'
-$RunRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$RunRegName = 'WorkTrackerV2'
+$TrayPs1 = Join-Path $WinDir 'tray.ps1'
+$PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
+$StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
+$LegacyRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$LegacyRunName = 'WorkTrackerV2'
 
 function Get-AppConfig {
     $cfg = @{
@@ -66,7 +69,9 @@ function Find-AppBrowser {
         (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
         (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
         (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser\Applicationrave.exe')
+        (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser\Application\brave.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'BraveSoftware\Brave-Browser\Application\brave.exe'),
+        (Join-Path $env:LOCALAPPDATA 'BraveSoftware\Brave-Browser\Application\brave.exe')
     )
     foreach ($p in $candidates) {
         if ($p -and (Test-Path $p)) { return $p }
@@ -104,6 +109,44 @@ function Get-LanIp {
     return '127.0.0.1'
 }
 
+function Set-AutoStartEnabled {
+    param([bool]$Enable)
+    try {
+        if ($null -ne (Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue)) {
+            Remove-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
+        }
+    } catch {}
+    if ($Enable) {
+        $WshShell = New-Object -ComObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut($StartupLnk)
+        $Shortcut.TargetPath = $PsExe
+        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+        $Shortcut.WorkingDirectory = $AppRoot
+        $Shortcut.WindowStyle = 7
+        $Shortcut.Description = 'Work Tracker v2 (Silent Tray Auto-Start)'
+        if (Test-Path $IconPath) {
+            $Shortcut.IconLocation = "$IconPath,0"
+        }
+        $Shortcut.Save()
+    } else {
+        if (Test-Path $StartupLnk) {
+            Remove-Item -LiteralPath $StartupLnk -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Test-AutoStartEnabled {
+    if (Test-Path $StartupLnk) { return $true }
+    try {
+        $legacy = Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
+        if ($null -ne $legacy) {
+            Set-AutoStartEnabled -Enable $true
+            return $true
+        }
+    } catch {}
+    return $false
+}
+
 # Single-instance check: if tray is already running, just open the window and exit
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\WorkTrackerV2DesktopTray', [ref]$createdNew)
@@ -122,7 +165,7 @@ function Start-LocalServer {
     if (Test-ServerHealth -Port $port) { return $true }
     if (-not (Test-Path $NodeExe)) {
         [System.Windows.Forms.MessageBox]::Show(
-            'Portable Node.js is missing. Please run Setup-WorkTracker.bat first.',
+            'Portable Node.js is missing. Please run windows\Setup-WorkTracker.bat first.',
             'Work Tracker',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -155,25 +198,6 @@ function Stop-LocalServer {
     $script:ServerProc = $null
 }
 
-function Test-AutoStartEnabled {
-    try {
-        $val = Get-ItemPropertyValue -Path $RunRegPath -Name $RunRegName -ErrorAction Stop
-        return [bool]$val
-    } catch {
-        return $false
-    }
-}
-
-function Set-AutoStartEnabled {
-    param([bool]$Enable)
-    if ($Enable) {
-        $cmd = "wscript.exe `"$TrayVbs`" -Silent"
-        Set-ItemProperty -Path $RunRegPath -Name $RunRegName -Value $cmd
-    } else {
-        Remove-ItemProperty -Path $RunRegPath -Name $RunRegName -ErrorAction SilentlyContinue
-    }
-}
-
 # Start server before showing tray
 $started = Start-LocalServer
 $port = Get-AppPort
@@ -185,7 +209,9 @@ if (Test-Path $IconPath) {
 } else {
     $trayIcon.Icon = [System.Drawing.SystemIcons]::Application
 }
-$trayIcon.Text = "Work Tracker (Local :$port)"
+$tipText = "Work Tracker (Local :$port)"
+if ($tipText.Length -gt 63) { $tipText = $tipText.Substring(0, 63) }
+$trayIcon.Text = $tipText
 $trayIcon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip

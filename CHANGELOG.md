@@ -2,6 +2,13 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.1] - 2026-12-26
+
+### Fixed
+- **Antivirus False-Positive Fix (Eliminated `.vbs` Launchers)**: Removed `launch-tray.vbs`, `Open-WorkTracker.vbs`, and `launch-client.vbs` completely in favor of transparent `.bat` + PowerShell launchers (`Start-WorkTracker.bat`, `windows/launch.ps1`, `windows-client/Start-ServerClient.bat`) and native minimized Start Menu `.lnk` shortcuts—preventing Bitdefender and strict AV suites from heuristically quarantining VBScript wrappers.
+- **Registry-Free Windows Auto-Start**: Replaced `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry writes with standard user Startup-folder `.lnk` shortcuts (visible in Windows Task Manager → Startup Apps) and automatic cleanup of legacy `wscript.exe` autorun entries.
+- **Portable Node & Browser Path Resolution**: Fixed path escaping for `node\node.exe` and Brave Browser detection in `windows/tray.ps1` and `windows-client/client-tray.ps1`, plus added automatic in-place server/tray restart during `Setup-WorkTracker.bat` upgrades.
+
 ## [2.7.0] - 2026-12-26
 
 ### Added

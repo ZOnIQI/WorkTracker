@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.7.1';
 const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -1982,7 +1982,7 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v49';
+    const CACHE = 'work-tracker-shell-v50';
     self.addEventListener('install', event => {
       event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=49', '/app.js?v=49'])));
       self.skipWaiting();
