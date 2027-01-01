@@ -4,8 +4,8 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.4.0';
-const CONFIG_FILE = path.join(__dirname, 'config.json');
+const APP_VERSION = '2.5.0';
+const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
   try {
@@ -99,7 +99,7 @@ function decryptPayload(envelope, password) {
 }
 
 app.use(express.json({ limit: '15mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { setHeaders(res) { res.setHeader('Cache-Control', 'no-cache'); } }));
 
 const DEFAULT_SETTINGS = {
   pomoWork: 40,
@@ -1674,9 +1674,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v45';
+    const CACHE = 'work-tracker-shell-v47';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=45', '/app.js?v=45'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=47', '/app.js?v=47'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {
@@ -1687,7 +1687,7 @@ app.get('/sw.js', (req, res) => {
       const url = new URL(event.request.url);
       if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
       event.respondWith(
-        fetch(event.request)
+        fetch(event.request, { cache: 'no-cache' })
           .then(response => {
             const copy = response.clone();
             caches.open(CACHE).then(cache => cache.put(event.request, copy));

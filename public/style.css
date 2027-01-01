@@ -3455,3 +3455,132 @@ body.has-wallpaper[data-theme="light"]:not(.mini-mode) .heatmap-card {
   accent-color: var(--accent, #2ea043);
   cursor: pointer;
 }
+
+
+/* === Work Tracker v2.5: Clean Single-Row Stats Bar, Search Icon Z-Index, Frosted Week/Month Cards & Expandable Days === */
+.stats-bar {
+  padding: 10px 12px !important;
+}
+
+.stats-bar-metrics {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)) !important;
+  gap: 8px !important;
+  width: 100% !important;
+  max-width: none !important;
+}
+
+.stat-pill-box {
+  padding: 8px 12px;
+}
+
+/* Keep magnifying glass & clear button visible above backdrop-filter input stacking context */
+.search-icon {
+  z-index: 2;
+  pointer-events: none;
+  color: var(--text-muted);
+}
+
+.clear-search-btn {
+  z-index: 2;
+}
+
+.expand-all-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Frosted Glass consistency for Week, Month & Empty states */
+body.has-wallpaper:not([data-theme="amoled"]):not([data-theme="light"]):not(.mini-mode) .week-summary,
+body.has-wallpaper:not([data-theme="amoled"]):not([data-theme="light"]):not(.mini-mode) .week-row,
+body.has-wallpaper:not([data-theme="amoled"]):not([data-theme="light"]):not(.mini-mode) .breakdown-card,
+body.has-wallpaper:not([data-theme="amoled"]):not([data-theme="light"]):not(.mini-mode) .empty-state,
+body.has-wallpaper:not([data-theme="amoled"]):not([data-theme="light"]):not(.mini-mode) .day-drill-panel {
+  background: rgba(17, 22, 33, 0.72);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border-color: rgba(165, 190, 235, 0.16);
+}
+
+body.has-wallpaper[data-theme="light"]:not(.mini-mode) .week-summary,
+body.has-wallpaper[data-theme="light"]:not(.mini-mode) .week-row,
+body.has-wallpaper[data-theme="light"]:not(.mini-mode) .breakdown-card,
+body.has-wallpaper[data-theme="light"]:not(.mini-mode) .empty-state,
+body.has-wallpaper[data-theme="light"]:not(.mini-mode) .day-drill-panel {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+}
+
+/* Interactive Expandable Day Rows in Week & Month Views */
+.week-row.has-logs {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.week-row.has-logs:hover {
+  border-color: var(--blue);
+}
+
+.week-row .day-chevron {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.week-row.expanded .day-chevron {
+  transform: rotate(90deg);
+  color: var(--blue);
+}
+
+.day-drill-panel {
+  margin: -4px 0 8px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.day-drill-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.77rem;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.day-drill-item:last-child {
+  border-bottom: none;
+}
+
+.day-drill-task {
+  color: var(--text);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-drill-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.day-drill-dur {
+  color: var(--text);
+  font-weight: 600;
+}

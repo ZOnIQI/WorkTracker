@@ -89,11 +89,15 @@ function applyLayoutPreferences(settings) {
   document.body.classList.toggle('hide-reporting', s.showReporting === false);
   document.body.classList.toggle('hide-earnings', s.showEarnings === false);
   document.body.classList.toggle('density-compact', s.uiDensity === 'compact');
+  const repWord = (s.reportingLabel && String(s.reportingLabel).trim()) || 'Reported';
+  const unrepWord = repWord.toLowerCase() === 'reported' ? 'Unreported' : `Un-${repWord.toLowerCase()}`;
+  const unrepTitle = unrepWord.charAt(0).toUpperCase() + unrepWord.slice(1);
   const unrepLbl = document.getElementById('topUnrepLabel');
-  if (unrepLbl) {
-    const lbl = (s.reportingLabel && String(s.reportingLabel).trim()) || 'Reported';
-    unrepLbl.textContent = lbl.toLowerCase() === 'reported' ? 'Unreported' : `Un-${lbl}`;
-  }
+  if (unrepLbl) unrepLbl.textContent = unrepTitle;
+  const optUnrep = document.getElementById('filterOptUnrep');
+  if (optUnrep) optUnrep.textContent = unrepTitle;
+  const optRep = document.getElementById('filterOptRep');
+  if (optRep) optRep.textContent = repWord;
   const settingsModalOpen = Boolean(document.getElementById('settingsModal')?.open);
   if (!settingsModalOpen) {
     if (s.themeBase && THEMES.includes(s.themeBase) && document.body.dataset.theme !== s.themeBase) {
@@ -493,7 +497,15 @@ applyTheme(_safeStorageGet('localStorage', 'trackerTheme') || 'midnight');
 updatePrivacyUI();
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  let refreshingSw = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshingSw) return;
+    refreshingSw = true;
+    window.location.reload();
+  });
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+  }).catch(() => {});
 }
 
 // --- WAKE LOCK & REAL-TIME SSE SYNC ---
@@ -1328,6 +1340,17 @@ async function mutate(method, url, body) {
   }
 }
 
+function handleFilterChange() {
+  const sel = document.getElementById('filterSelect');
+  if (sel && sel.value === 'today' && currentView !== 'projects') {
+    currentView = 'projects';
+    document.getElementById('tabProjects')?.classList.add('active');
+    document.getElementById('tabWeek')?.classList.remove('active');
+    document.getElementById('tabMonth')?.classList.remove('active');
+  }
+  if (lastData) render(lastData);
+}
+
 function getVisibleLogs(data, returnType) {
   const rawSearch = isPrivacyMode
     ? ''
@@ -1338,6 +1361,7 @@ function getVisibleLogs(data, returnType) {
   if (clearBtn) clearBtn.style.display = rawSearch ? 'block' : 'none';
 
   const todayDate = new Date();
+  const applyTodayOnly = filter === 'today' && currentView === 'projects';
 
   return data.logs.filter(l => {
     const { projName } = parseTaskString(l.taskName);
@@ -1353,7 +1377,7 @@ function getVisibleLogs(data, returnType) {
     if (filter === 'unreported' && l.reported) return false;
     if (filter === 'reported' && !l.reported) return false;
     if (
-      filter === 'today' &&
+      applyTodayOnly &&
       getOverlapMsForDay(l.startTime, l.endTime, l.duration, todayDate) <= 0
     ) {
       return false;
@@ -1671,12 +1695,17 @@ function renderStats(active, allLogs) {
     if (pill) pill.title = bs > 0 ? `Best: ${bs}d — Tap to open Analytics` : 'Tap to open Analytics';
   }
 
+  const copyQuickBtn = document.getElementById('copyUnrepQuickBtn');
+  if (copyQuickBtn) {
+    copyQuickBtn.style.display = (currentView === 'projects' && unreportedMs > 0) ? 'inline-flex' : 'none';
+  }
+
   const statsModal = document.getElementById('statsModal');
   if (statsModal && statsModal.open) {
-    document.getElementById('modalTodayTime').textContent = `${formatTextDuration(todayMs)} (${getExactMins(todayMs)}m)`;
-    document.getElementById('modalWeekTime').textContent = `${formatTextDuration(weekMs)} (${getExactMins(weekMs)}m)`;
-    document.getElementById('modalUnrepTime').textContent = `${formatTextDuration(unreportedMs)} (${getExactMins(unreportedMs)}m)`;
-    document.getElementById('modalTotalTime').textContent = `${formatTextDuration(totalMs)} (${getExactMins(totalMs)}m)`;
+    document.getElementById('modalTodayTime').textContent = formatTextDuration(todayMs);
+    document.getElementById('modalWeekTime').textContent = formatTextDuration(weekMs);
+    document.getElementById('modalUnrepTime').textContent = formatTextDuration(unreportedMs);
+    document.getElementById('modalTotalTime').textContent = formatTextDuration(totalMs);
     const mount = document.getElementById('modalAnalyticsMount');
     if (mount) mount.innerHTML = insightsHtml;
   }
@@ -1908,12 +1937,18 @@ function render(data, metaOnly = false) {
     if (expandAllControls) expandAllControls.style.display = 'none';
     document.getElementById('pageLabel').textContent =
       weekOffset === 0 ? 'This Week' : `${weekOffset > 0 ? '+' : ''}${weekOffset} Wk`;
-    if (pageResetBtn) pageResetBtn.style.display = weekOffset !== 0 ? 'inline-block' : 'none';
+    if (pageResetBtn) {
+      pageResetBtn.textContent = 'Current';
+      pageResetBtn.style.display = weekOffset !== 0 ? 'inline-block' : 'none';
+    }
   } else if (currentView === 'month') {
     pagControls.style.display = 'flex';
     if (expandAllControls) expandAllControls.style.display = 'none';
     document.getElementById('pageLabel').textContent = getMonthBoundaries(monthOffset).monthName;
-    if (pageResetBtn) pageResetBtn.style.display = monthOffset !== 0 ? 'inline-block' : 'none';
+    if (pageResetBtn) {
+      pageResetBtn.textContent = 'Current';
+      pageResetBtn.style.display = monthOffset !== 0 ? 'inline-block' : 'none';
+    }
   } else {
     pagControls.style.display = 'none';
     if (expandAllControls) {
@@ -2179,8 +2214,8 @@ function renderProjectsView(active, unrepLogs, repLogs) {
                       <button class="btn-chip" data-action="copy-task" data-task="${safeTaskAttr}" title="Copy task summary to clipboard">
                         ${COPY_SVG}
                       </button>
-                      <button class="btn-chip report-chip" data-action="batch-report" data-task="${safeTaskAttr}" title="Mark all sessions in this task as reported">
-                        ${CHECK_SVG} Report
+                      <button class="btn-chip report-chip" data-action="batch-report" data-task="${safeTaskAttr}" title="Mark all sessions in this task as ${(escapeHtml(lastData?.settings?.reportingLabel || 'Reported')).toLowerCase()}">
+                        ${CHECK_SVG} ${escapeHtml(lastData?.settings?.reportingLabel || 'Report')}
                       </button>
                       <button class="btn-chip" data-action="start-task" data-task="${safeTaskAttr}" title="${active ? 'Save current & switch to this task' : 'Start new session for this task'}">
                         ${PLUS_SVG} ${active ? 'Switch' : 'Start'}
@@ -2230,9 +2265,10 @@ function renderProjectsView(active, unrepLogs, repLogs) {
       : repLogs.filter(l => (Number(l.endTime) || Number(l.startTime) || 0) >= sevenDaysAgo);
     const hiddenRepCount = repLogs.length - recentRep.length;
     const displayRep = recentRep.length > 0 ? recentRep : repLogs;
+    const repBaseWord = (lastData?.settings?.reportingLabel && String(lastData.settings.reportingLabel).trim()) || 'Reported';
     const subLabel = (!isSearching && !showAllOlderReported && hiddenRepCount > 0)
-      ? 'Reported Sessions (Last 7 Days)'
-      : 'Reported Sessions';
+      ? `${repBaseWord} Sessions (Last 7 Days)`
+      : `${repBaseWord} Sessions`;
 
     html += `<div class="section-divider"><span>${subLabel}</span></div>`;
 
@@ -2328,6 +2364,8 @@ document.getElementById('projectsContainer').addEventListener('click', e => {
     e.stopPropagation();
     showAllOlderReported = !showAllOlderReported;
     if (lastData) render(lastData);
+  } else if (action === 'toggle-day-drill') {
+    toggleDayDrill(actionEl.dataset.day);
   } else if (action === 'toggle-expand') {
     toggleExpand(actionEl.dataset.key);
   } else if (action === 'copy-mins') {
@@ -2440,7 +2478,81 @@ function getWeekBoundaries(offset) {
   return days;
 }
 
-function renderWeekView(active, logs) {
+const expandedDrillDays = new Set();
+
+function toggleDayDrill(dayKey) {
+  if (!dayKey) return;
+  if (expandedDrillDays.has(dayKey)) expandedDrillDays.delete(dayKey);
+  else expandedDrillDays.add(dayKey);
+  if (lastData) render(lastData);
+}
+
+function getCombinedLogsWithParked(logs) {
+  const filter = document.getElementById('filterSelect')?.value || 'all';
+  if (filter === 'reported') return logs;
+  const rawSearch = isPrivacyMode
+    ? ''
+    : (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+  const parkedVirtual = (lastData?.parked || [])
+    .filter(p => {
+      if (!rawSearch) return true;
+      const { projName } = parseTaskString(p.taskName);
+      return (
+        p.taskName.toLowerCase().includes(rawSearch) ||
+        projName.toLowerCase().includes(rawSearch) ||
+        String(p.notes || '').toLowerCase().includes(rawSearch)
+      );
+    })
+    .map(p => ({
+      id: p.id,
+      taskName: `${p.taskName} (On Hold)`,
+      startTime: p.originalStartTime || p.parkedAt || Date.now(),
+      endTime: p.parkedAt || Date.now(),
+      duration: p.elapsedMs || 0,
+      notes: p.notes || '',
+      reported: false
+    }));
+  return [...logs, ...parkedVirtual];
+}
+
+function buildDayDrillHtml(dayDate, logs, active) {
+  const items = [];
+  logs.forEach(l => {
+    const ov = getOverlapMsForDay(l.startTime, l.endTime, l.duration, dayDate);
+    if (ov > 0) {
+      const st = new Date(Math.max(l.startTime, new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate()).getTime()))
+        .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      items.push({ taskName: l.taskName, timeStr: st, durMs: ov, sortTs: l.startTime });
+    }
+  });
+  if (active) {
+    const now = Date.now();
+    const liveMs = getElapsedMs(active, now);
+    const effStart = active.originalStartTime || active.startTime;
+    const ov = getOverlapMsForDay(effStart, now, liveMs, dayDate);
+    if (ov > 0) {
+      items.push({
+        taskName: `${active.taskName} (${active.isPaused ? 'Paused' : 'Active'})`,
+        timeStr: 'Live',
+        durMs: ov,
+        sortTs: now
+      });
+    }
+  }
+  items.sort((a, b) => b.sortTs - a.sortTs);
+  if (items.length === 0) return '';
+  return `<div class="day-drill-panel">${items
+    .map(
+      it => `<div class="day-drill-item">
+        <span class="day-drill-task">${escapeHtml(maskText(it.taskName))}</span>
+        <span class="day-drill-meta"><span>${escapeHtml(it.timeStr)}</span><span class="day-drill-dur">${formatTextDuration(it.durMs)}</span></span>
+      </div>`
+    )
+    .join('')}</div>`;
+}
+
+function renderWeekView(active, rawLogs) {
+  const logs = getCombinedLogsWithParked(rawLogs);
   const container = document.getElementById('projectsContainer');
   const days = getWeekBoundaries(weekOffset);
   const prevWeek = getWeekBoundaries(weekOffset - 1);
@@ -2492,7 +2604,7 @@ function renderWeekView(active, logs) {
 
   const weekInsightsHtml = `
     <div class="week-summary">
-      <span data-action="copy-mins" data-mins="${getExactMins(weeklyTotal)}" style="cursor:pointer;" title="Click to copy week minutes">Week Total: <b>${formatTextDuration(weeklyTotal)} (${getExactMins(weeklyTotal)}m)</b></span>
+      <span data-action="copy-mins" data-mins="${getExactMins(weeklyTotal)}" style="cursor:pointer;" title="Click to copy week minutes">Week Total: <b>${formatTextDuration(weeklyTotal)}</b></span>
       <span>Daily Avg: <b>${formatTextDuration(dailyAvgMs)}</b></span>
       <span>vs Prev: <b style="color:${diffColor}">${diffFormatted}</b></span>
       <span>${targetMs > 0 ? `Goal Met: <b>${goalMetCount}/7d</b>` : `Active: <b>${activeDays.length}/7d</b>`}</span>
@@ -2513,12 +2625,17 @@ function renderWeekView(active, logs) {
         month: 'short',
         day: 'numeric'
       });
+      const dayKey = `wk_${d.date.getFullYear()}-${d.date.getMonth() + 1}-${d.date.getDate()}`;
+      const hasLogs = d.totalMs > 0;
+      const isExp = hasLogs && expandedDrillDays.has(dayKey);
+      const drillHtml = isExp ? buildDayDrillHtml(d.date, logs, active) : '';
       return `
-        <div class="week-row ${isToday_ ? 'today' : ''} ${metGoal ? 'goal-met-row' : ''}" style="${d.totalMs === 0 ? 'opacity:0.55;' : ''}">
-          <span class="week-label">${label}${isToday_ ? '<span class="today-tag">TODAY</span>' : ''}</span>
+        <div class="week-row ${isToday_ ? 'today' : ''} ${metGoal ? 'goal-met-row' : ''} ${hasLogs ? 'has-logs' : ''} ${isExp ? 'expanded' : ''}" ${hasLogs ? `data-action="toggle-day-drill" data-day="${dayKey}" title="Click to view sessions for ${label}"` : ''} style="${!hasLogs ? 'opacity:0.55;' : ''}">
+          <span class="week-label">${hasLogs ? `<span class="day-chevron">${CHEVRON_SVG}</span>` : ''}${label}${isToday_ ? '<span class="today-tag">TODAY</span>' : ''}</span>
           <div class="week-bar-track"><div class="week-bar-fill ${metGoal ? 'goal-met' : ''}" style="width:${pct}%"></div></div>
           <span class="week-duration" data-action="copy-mins" data-mins="${dayMins}" style="cursor:pointer;" title="Click to copy ${dayMins} minutes">${metGoal ? '<span class="goal-check" title="Daily Goal Met">✓</span>' : ''}${formatTextDuration(d.totalMs)}</span>
         </div>
+        ${drillHtml}
       `;
     })
     .join('');
@@ -2746,7 +2863,8 @@ function buildInsightsAndHeatmapHtml(active, allLogs, weekMs = 0, totalMs = 0) {
   `;
 }
 
-function renderMonthView(active, logs) {
+function renderMonthView(active, rawLogs) {
+  const logs = getCombinedLogsWithParked(rawLogs);
   const container = document.getElementById('projectsContainer');
   const { days } = getMonthBoundaries(monthOffset);
   const projectMap = {};
@@ -2804,19 +2922,23 @@ function renderMonthView(active, logs) {
         month: 'short',
         day: 'numeric'
       });
+      const dayKey = `mo_${d.date.getFullYear()}-${d.date.getMonth() + 1}-${d.date.getDate()}`;
+      const isExp = expandedDrillDays.has(dayKey);
+      const drillHtml = isExp ? buildDayDrillHtml(d.date, logs, active) : '';
       return `
-        <div class="week-row ${isToday_ ? 'today' : ''} ${metGoal ? 'goal-met-row' : ''}">
-          <span class="week-label">${label}${isToday_ ? '<span class="today-tag">TODAY</span>' : ''}</span>
+        <div class="week-row has-logs ${isToday_ ? 'today' : ''} ${metGoal ? 'goal-met-row' : ''} ${isExp ? 'expanded' : ''}" data-action="toggle-day-drill" data-day="${dayKey}" title="Click to view sessions for ${label}">
+          <span class="week-label"><span class="day-chevron">${CHEVRON_SVG}</span>${label}${isToday_ ? '<span class="today-tag">TODAY</span>' : ''}</span>
           <div class="week-bar-track"><div class="week-bar-fill ${metGoal ? 'goal-met' : ''}" style="width:${pct}%"></div></div>
           <span class="week-duration" data-action="copy-mins" data-mins="${dayMins}" style="cursor:pointer;" title="Click to copy ${dayMins} minutes">${metGoal ? '<span class="goal-check" title="Daily Goal Met">✓</span>' : ''}${formatTextDuration(d.totalMs)}</span>
         </div>
+        ${drillHtml}
       `;
     })
     .join('');
 
   container.innerHTML = `
     <div class="week-summary">
-      <span data-action="copy-mins" data-mins="${getExactMins(monthlyTotal)}" style="cursor:pointer;" title="Click to copy month minutes">Month Total: <b>${formatTextDuration(monthlyTotal)} (${getExactMins(monthlyTotal)}m)</b></span>
+      <span data-action="copy-mins" data-mins="${getExactMins(monthlyTotal)}" style="cursor:pointer;" title="Click to copy month minutes">Month Total: <b>${formatTextDuration(monthlyTotal)}</b></span>
       <span>Daily Avg: <b>${formatTextDuration(dailyAvgMs)}</b></span>
       <span>Active Days: <b>${activeDays.length}</b></span>
       ${targetMs > 0 ? `<span>Goal Met: <b>${goalMetCount}d</b></span>` : ''}
@@ -2831,6 +2953,10 @@ function switchView(view) {
   document.getElementById('tabProjects').classList.toggle('active', view === 'projects');
   document.getElementById('tabWeek').classList.toggle('active', view === 'week');
   document.getElementById('tabMonth').classList.toggle('active', view === 'month');
+  const filterSel = document.getElementById('filterSelect');
+  if (filterSel && view !== 'projects' && filterSel.value === 'today') {
+    filterSel.value = 'all';
+  }
   if (lastData) render(lastData);
 }
 

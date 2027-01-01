@@ -2,6 +2,14 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.5.0] - 2026-12-26
+
+### Improved & Fixed
+- **Streamlined Single-Row Top Stats Bar**: Removed the redundant `Copy List`, `Table`, and `Dashboard` button cluster from the top bar and switched the stats strip to a full-width responsive row (`Today`, `Unreported`/`Un-billed`, `On Hold`, `Streak`) so cards never wrap awkwardly onto an orphaned second row.
+- **`Today Only` Filter vs. `Week` / `Month` Views**: Switching to **Week** or **Month** view now automatically clears `Today Only` filtering so past weeks and months always display their full logged sessions.
+- **Interactive Day Drill-Down in `Week` & `Month` Views**: Click any active day bar in **Week** or **Month** view to expand the exact tasks and durations worked on that day.
+- **Glass & Label Consistency**: Restored the search bar magnifying-glass icon above frosted inputs, unified frosted-glass styling across `Week`, `Month`, and empty-state cards, and synced custom status labels (e.g. `Billed` / `Un-billed`) across filters, section dividers, and task chips.
+
 ## [2.4.0] - 2026-12-26
 
 ### Added
