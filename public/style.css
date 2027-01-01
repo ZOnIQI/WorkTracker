@@ -3975,3 +3975,103 @@ body.hide-reporting .task-checkpoint-chip {
   font-size: 0.76rem;
   line-height: 1.4;
 }
+
+
+/* === Work Tracker v2.7.2: Protected Storage Paths & 1-Click Local Snapshots === */
+.storage-path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.storage-path-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 54px;
+}
+
+.storage-path-code {
+  flex: 1;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-copy-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 0.72rem;
+}
+
+.storage-recovery-alert {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  background: rgba(46, 160, 67, 0.14);
+  border: 1px solid rgba(46, 160, 67, 0.4);
+  color: var(--text);
+}
+
+.saved-snapshots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.snapshot-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.snapshot-item-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.snapshot-item-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snapshot-item-sub {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.snapshot-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.snapshot-mini-btn {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 0.7rem;
+}

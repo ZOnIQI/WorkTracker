@@ -2,6 +2,17 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.2] - 2026-12-26
+
+### Added
+- **Protected Windows `%APPDATA%\WorkTracker` Storage + Auto-Migration**: Windows Desktop builds now automatically store and migrate `db.json`, `config.json`, custom wallpapers, and daily backups into `%APPDATA%\WorkTracker` outside the application folder—preventing accidental data loss if a user deletes the app folder during an update (with optional `portable.mode` file override for USB drives, and unchanged `./db.json` behavior on Linux/Docker).
+- **1-Click Local Snapshot Browser & Storage Status (`Settings → Backup & Security`)**: View live database and backup paths with 1-click Copy, see external storage protection status, and browse, download, or restore recent automatic snapshots (plain `.json` or encrypted `.wtbak`) directly inside the UI.
+- **Tray Data Folder Shortcut & Background Server Watchdog**: Added **Open Data & Backups Folder** to the Windows System Tray menu, a 15-second health watchdog that revives `node.exe` if terminated unexpectedly, and clean Windows logoff/shutdown flushing.
+
+### Improved
+- **Crash-Proof `fsync` Writes & Self-Healing Corruption Recovery**: Database writes now flush physically via `fsyncSync` with Windows AV/indexer lock retry, maintain a rolling `db.json.bak` shadow copy, quarantine damaged files (`db.corrupt-*.json`) instead of overwriting with an empty state, and automatically recover from `db.json.bak` or the newest snapshot after hard power cuts.
+- **Intraday Auto-Backup Refresh**: Daily automatic snapshots (`db_backup_YYYY-MM-DD`) now refresh every 15 minutes of active edits rather than capturing only the first save of the day.
+
 ## [2.7.1] - 2026-12-26
 
 ### Fixed

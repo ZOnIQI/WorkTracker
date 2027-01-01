@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=50">
+  <link rel="stylesheet" href="style.css?v=51">
 </head>
 <body>
   <div id="appWallpaperLayer" class="app-wallpaper-layer" aria-hidden="true"></div>
@@ -599,6 +599,24 @@
     <!-- TAB 4: BACKUP & SECURITY -->
     <div class="settings-pane" id="settingsPane-backup">
       <div class="backup-card">
+        <div class="backup-card-head">
+          <div class="settings-section-title" style="margin:0;">Database &amp; Storage Protection</div>
+          <span id="storageSafetyBadge" class="status-pill-mini">Checking...</span>
+        </div>
+        <div id="recoveryAlertBox" class="storage-recovery-alert" style="display:none;"></div>
+        <div class="storage-path-row">
+          <span class="storage-path-label">Live DB</span>
+          <code id="activeDbPathText" class="storage-path-code">./db.json</code>
+          <button type="button" class="btn btn-secondary storage-copy-btn" onclick="copyStoragePath('db')" title="Copy Database Path">Copy</button>
+        </div>
+        <div class="storage-path-row" style="margin-bottom:0;">
+          <span class="storage-path-label">Backups</span>
+          <code id="activeBackupPathText" class="storage-path-code">./backups</code>
+          <button type="button" class="btn btn-secondary storage-copy-btn" onclick="copyStoragePath('backup')" title="Copy Backup Folder Path">Copy</button>
+        </div>
+      </div>
+
+      <div class="backup-card">
         <div class="settings-section-title" style="margin-top:0;">Encrypted Export (AES-256-GCM · .wtbak)</div>
         <p class="backup-hint">Protects project names, rates, and logs with scrypt + AES-256-GCM. Store the password in Bitwarden or your password manager.</p>
         <div class="fx-inline-row" style="margin-bottom:8px;">
@@ -637,10 +655,15 @@
           <input type="password" id="cfgBackupPassword" placeholder="Min 8 chars to auto-encrypt daily backups" autocomplete="new-password">
         </div>
         <div class="backup-row-btns">
-          <button type="button" class="btn btn-secondary" style="flex:1; font-size:0.78rem;" onclick="saveBackupConfig()">Save Backup Config</button>
+          <button type="button" class="btn btn-secondary" style="flex:1; font-size:0.78rem;" onclick="saveBackupConfig()">Save Config</button>
+          <button type="button" id="clearAutoEncBtn" class="btn btn-secondary" style="display:none; font-size:0.78rem;" onclick="clearAutoEncryptionPassword()">Disable AES</button>
           <button type="button" class="btn btn-start" style="flex:1; font-size:0.78rem;" onclick="runBackupNow()">Backup Now</button>
         </div>
         <div id="backupStatusMsg" class="backup-status-msg"></div>
+        <div id="savedSnapshotsWrap" class="saved-snapshots-wrap" style="display:none;">
+          <div class="settings-section-title" style="margin:10px 0 6px 0; font-size:0.74rem;">Recent Saved Snapshots (1-Click Restore)</div>
+          <div id="savedSnapshotsList" class="saved-snapshots-list"></div>
+        </div>
       </div>
     </div>
   </dialog>
@@ -861,6 +884,6 @@
 
   <iframe id="timesheetPrintFrame" style="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;" aria-hidden="true"></iframe>
 
-  <script src="app.js?v=50" defer></script>
+  <script src="app.js?v=51" defer></script>
 </body>
 </html>

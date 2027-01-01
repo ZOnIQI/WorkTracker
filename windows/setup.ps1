@@ -9,18 +9,25 @@ $NpmCmd = Join-Path $NodeDir 'npm.cmd'
 $ExpressPkg = Join-Path (Join-Path (Join-Path $AppRoot 'node_modules') 'express') 'package.json'
 $IconPath = Join-Path $WinDir 'worktracker.ico'
 $TrayPs1 = Join-Path $WinDir 'tray.ps1'
-$ConfigFile = Join-Path $AppRoot 'config.json'
+$PortableFlag = Join-Path $AppRoot 'portable.mode'
+$DataDir = if ((Test-Path $PortableFlag) -or (-not $env:APPDATA)) { $AppRoot } else { Join-Path $env:APPDATA 'WorkTracker' }
+$ConfigFile = Join-Path $DataDir 'config.json'
 $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
 
 Write-Host '==================================================' -ForegroundColor Cyan
 Write-Host '  Work Tracker v2 - Portable Setup & Safe Update  ' -ForegroundColor Cyan
 Write-Host '==================================================' -ForegroundColor Cyan
-Write-Host "Install folder: $AppRoot"
+Write-Host "App folder : $AppRoot"
+Write-Host "Data folder: $DataDir"
 Write-Host ''
 
 if (-not (Test-Path (Join-Path $AppRoot 'server.js'))) {
     throw "server.js not found in $AppRoot. Please keep the windows folder inside the Work Tracker folder."
+}
+
+if (-not (Test-Path $DataDir)) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 }
 
 # Unblock scripts and remove legacy VBS files from older versions
@@ -46,6 +53,35 @@ try {
         Start-Sleep -Milliseconds 600
     }
 } catch {}
+
+# Migrate existing local db.json, config.json, wallpaper, and backups into protected %APPDATA%\WorkTracker
+if ($DataDir -ne $AppRoot) {
+    $legacyDb = Join-Path $AppRoot 'db.json'
+    $targetDb = Join-Path $DataDir 'db.json'
+    if ((Test-Path $legacyDb) -and (-not (Test-Path $targetDb))) {
+        Copy-Item -LiteralPath $legacyDb -Destination $targetDb -Force
+        Move-Item -LiteralPath $legacyDb -Destination (Join-Path $AppRoot 'db.migrated-backup.json') -Force -ErrorAction SilentlyContinue
+        Write-Host '[Safe Storage] Migrated existing db.json into AppData\Roaming\WorkTracker.' -ForegroundColor Green
+    }
+    $legacyCfg = Join-Path $AppRoot 'config.json'
+    if ((Test-Path $legacyCfg) -and (-not (Test-Path $ConfigFile))) {
+        Copy-Item -LiteralPath $legacyCfg -Destination $ConfigFile -Force
+    }
+    $legacyWall = Join-Path $AppRoot 'custom-wallpaper.img'
+    $targetWall = Join-Path $DataDir 'custom-wallpaper.img'
+    if ((Test-Path $legacyWall) -and (-not (Test-Path $targetWall))) {
+        Copy-Item -LiteralPath $legacyWall -Destination $targetWall -Force
+    }
+    $legacyBkpDir = Join-Path $AppRoot 'backups'
+    $targetBkpDir = Join-Path $DataDir 'backups'
+    if (Test-Path $legacyBkpDir) {
+        if (-not (Test-Path $targetBkpDir)) { New-Item -ItemType Directory -Path $targetBkpDir -Force | Out-Null }
+        Get-ChildItem -Path $legacyBkpDir -File -ErrorAction SilentlyContinue | ForEach-Object {
+            $destF = Join-Path $targetBkpDir $_.Name
+            if (-not (Test-Path $destF)) { Copy-Item -LiteralPath $_.FullName -Destination $destF -Force }
+        }
+    }
+}
 
 # 1. Download portable Node.js LTS if missing
 if (-not (Test-Path $NodeExe)) {
@@ -92,7 +128,7 @@ if (-not (Test-Path $ExpressPkg)) {
     Write-Host '[2/4] Dependencies already installed. Keeping existing node_modules.' -ForegroundColor Green
 }
 
-# 3. Create default config.json if missing (never overwrite existing config.json or db.json)
+# 3. Create default config.json in DataDir if missing
 if (-not (Test-Path $ConfigFile)) {
     $defaultCfg = @{
         port = 1234
@@ -102,9 +138,9 @@ if (-not (Test-Path $ConfigFile)) {
         backupPassword = ''
     } | ConvertTo-Json -Depth 4
     Set-Content -Path $ConfigFile -Value $defaultCfg -Encoding UTF8
-    Write-Host '[3/4] Created default config.json (localhost only).' -ForegroundColor Green
+    Write-Host "[3/4] Created default config.json in $DataDir." -ForegroundColor Green
 } else {
-    Write-Host '[3/4] Existing config.json and db.json preserved.' -ForegroundColor Green
+    Write-Host "[3/4] Existing database & config preserved in $DataDir." -ForegroundColor Green
 }
 
 # 4. Create/update VBS-free Start Menu shortcut & migrate any legacy Startup shortcut
@@ -123,7 +159,6 @@ if (Test-Path $IconPath) {
 }
 $Shortcut.Save()
 
-# Migrate legacy Registry Run autorun (from <= v2.7.0) to clean Startup folder shortcut if present
 try {
     $OldRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $OldRunProp = Get-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue

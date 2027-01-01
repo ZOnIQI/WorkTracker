@@ -4,8 +4,129 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.7.1';
-const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(__dirname, 'config.json');
+const APP_VERSION = '2.7.2';
+const PORTABLE_FLAG_FILE = path.join(__dirname, 'portable.mode');
+const IS_PORTABLE_MODE = fs.existsSync(PORTABLE_FLAG_FILE);
+const IS_WINDOWS_APPDATA_DEFAULT =
+  !process.env.WT_DATA_DIR &&
+  !process.env.WT_DB_FILE &&
+  process.platform === 'win32' &&
+  Boolean(process.env.APPDATA) &&
+  !IS_PORTABLE_MODE;
+
+const DATA_DIR = process.env.WT_DATA_DIR
+  ? path.resolve(process.env.WT_DATA_DIR)
+  : (IS_WINDOWS_APPDATA_DEFAULT ? path.join(process.env.APPDATA, 'WorkTracker') : __dirname);
+
+const SHOULD_MIGRATE_LEGACY =
+  path.resolve(DATA_DIR) !== path.resolve(__dirname) &&
+  (IS_WINDOWS_APPDATA_DEFAULT || process.env.WT_MIGRATE_LEGACY === '1');
+
+function ensureDirSync(dirPath) {
+  if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function writeJsonAtomic(targetPath, payloadObj, keepRollingBak = false) {
+  ensureDirSync(path.dirname(targetPath));
+  const serialized = JSON.stringify(payloadObj, null, 2);
+  const tmpPath = `${targetPath}.tmp`;
+  const fd = fs.openSync(tmpPath, 'w');
+  try {
+    fs.writeFileSync(fd, serialized, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  if (keepRollingBak && fs.existsSync(targetPath)) {
+    try {
+      const st = fs.statSync(targetPath);
+      if (st.size > 2) {
+        fs.copyFileSync(targetPath, `${targetPath}.bak`);
+      }
+    } catch (e) {}
+  }
+
+  let renamed = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      fs.renameSync(tmpPath, targetPath);
+      renamed = true;
+      break;
+    } catch (err) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      const waitUntil = Date.now() + 25 * (attempt + 1);
+      while (Date.now() < waitUntil) { /* brief wait for AV/indexer handle release */ }
+    }
+  }
+  if (!renamed) {
+    fs.copyFileSync(tmpPath, targetPath);
+    try { fs.unlinkSync(tmpPath); } catch (e) {}
+  }
+}
+
+function migrateLegacyAppFolderData() {
+  if (!SHOULD_MIGRATE_LEGACY) return;
+  try {
+    ensureDirSync(DATA_DIR);
+    const legacyDb = path.join(__dirname, 'db.json');
+    const targetDb = path.join(DATA_DIR, 'db.json');
+    let migratedAny = false;
+
+    if (!fs.existsSync(targetDb) && fs.existsSync(legacyDb)) {
+      fs.copyFileSync(legacyDb, targetDb);
+      try {
+        fs.renameSync(legacyDb, path.join(__dirname, 'db.migrated-backup.json'));
+      } catch (e) {}
+      migratedAny = true;
+    }
+
+    const legacyCfg = path.join(__dirname, 'config.json');
+    const targetCfg = path.join(DATA_DIR, 'config.json');
+    if (!fs.existsSync(targetCfg) && fs.existsSync(legacyCfg)) {
+      fs.copyFileSync(legacyCfg, targetCfg);
+      migratedAny = true;
+    }
+
+    const legacyWall = path.join(__dirname, 'custom-wallpaper.img');
+    const targetWall = path.join(DATA_DIR, 'custom-wallpaper.img');
+    if (!fs.existsSync(targetWall) && fs.existsSync(legacyWall)) {
+      fs.copyFileSync(legacyWall, targetWall);
+      migratedAny = true;
+    }
+
+    const legacyBackups = path.join(__dirname, 'backups');
+    const targetBackups = path.join(DATA_DIR, 'backups');
+    if (fs.existsSync(legacyBackups)) {
+      ensureDirSync(targetBackups);
+      for (const f of fs.readdirSync(legacyBackups)) {
+        const srcF = path.join(legacyBackups, f);
+        const dstF = path.join(targetBackups, f);
+        if (!fs.existsSync(dstF) && fs.statSync(srcF).isFile()) {
+          fs.copyFileSync(srcF, dstF);
+        }
+      }
+    }
+
+    if (migratedAny) {
+      const notePath = path.join(__dirname, 'DATA-LOCATION.txt');
+      if (!fs.existsSync(notePath)) {
+        fs.writeFileSync(
+          notePath,
+          `Work Tracker automatically migrated your database and backups to:\r\n${DATA_DIR}\r\n\r\nDeleting or replacing this application folder during updates will NOT affect your saved data.\r\n`,
+          'utf8'
+        );
+      }
+      console.log(`Migrated legacy Work Tracker data into ${DATA_DIR}`);
+    }
+  } catch (e) {
+    console.warn('Legacy migration warning:', e.message);
+  }
+}
+
+migrateLegacyAppFolderData();
+
+const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(DATA_DIR, 'config.json');
 
 function loadRuntimeConfig() {
   try {
@@ -22,9 +143,7 @@ function loadRuntimeConfig() {
 function saveRuntimeConfig(patch) {
   const cur = loadRuntimeConfig();
   const next = { ...cur, ...patch };
-  const tmp = CONFIG_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
-  fs.renameSync(tmp, CONFIG_FILE);
+  writeJsonAtomic(CONFIG_FILE, next, false);
   return next;
 }
 
@@ -32,16 +151,24 @@ const initialCfg = loadRuntimeConfig();
 const app = express();
 const PORT = Number(process.env.PORT || initialCfg.port || 1234);
 const HOST = process.env.HOST || initialCfg.host || (initialCfg.lanAccess ? '0.0.0.0' : '127.0.0.1');
-const DB_FILE = process.env.WT_DB_FILE ? path.resolve(process.env.WT_DB_FILE) : path.join(__dirname, 'db.json');
+const DB_FILE = process.env.WT_DB_FILE ? path.resolve(process.env.WT_DB_FILE) : path.join(DATA_DIR, 'db.json');
 const CUSTOM_WALLPAPER_FILE = path.join(path.dirname(DB_FILE), 'custom-wallpaper.img');
 const ALLOWED_WALLPAPERS = ['none', 'midnight-water', 'north-star', 'aurora-mist', 'custom'];
 const MAX_BACKUPS = Number(process.env.WT_MAX_BACKUPS || 30);
+const AUTO_BACKUP_REFRESH_MS = 15 * 60 * 1000;
+
+function isProtectedOutsideAppDir(targetPath) {
+  const appDir = path.resolve(__dirname);
+  const resolved = path.resolve(targetPath);
+  const rel = path.relative(appDir, resolved);
+  return Boolean(rel && (rel.startsWith('..') || path.isAbsolute(rel)));
+}
 
 function getBackupDir() {
   const cfg = loadRuntimeConfig();
   const custom = (process.env.WT_BACKUP_DIR || cfg.backupDir || '').trim();
   if (custom) return path.resolve(custom);
-  return path.join(__dirname, 'backups');
+  return path.join(path.dirname(DB_FILE), 'backups');
 }
 
 function getAutoBackupPassword() {
@@ -162,6 +289,9 @@ function defaultPomo() {
 
 let cachedState = null;
 let lastBackupDate = '';
+let lastBackupWriteMs = 0;
+let lastRecoveryInfo = null;
+let dbReadBlockedByCorruption = false;
 const sseClients = new Set();
 
 function emptyState() {
@@ -300,6 +430,45 @@ function normalizeState(parsed) {
   };
 }
 
+function tryRecoverStateFromFallbacks(quarantinedName) {
+  const candidates = [];
+  const bakFile = `${DB_FILE}.bak`;
+  if (fs.existsSync(bakFile)) candidates.push({ label: path.basename(bakFile), fullPath: bakFile });
+  try {
+    const bDir = getBackupDir();
+    if (fs.existsSync(bDir)) {
+      const plainSnaps = fs
+        .readdirSync(bDir)
+        .filter(f => (f.startsWith('db_backup_') || f.startsWith('pre_restore_')) && f.endsWith('.json'))
+        .sort()
+        .reverse();
+      for (const f of plainSnaps) {
+        candidates.push({ label: f, fullPath: path.join(bDir, f) });
+      }
+    }
+  } catch (e) {}
+
+  for (const c of candidates) {
+    try {
+      const raw = fs.readFileSync(c.fullPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.logs)) {
+        const normalized = normalizeState(parsed);
+        writeJsonAtomic(DB_FILE, normalized, true);
+        lastRecoveryInfo = {
+          recoveredAt: new Date().toISOString(),
+          sourceFile: c.label,
+          quarantinedFile: quarantinedName
+        };
+        dbReadBlockedByCorruption = false;
+        console.warn(`Recovered corrupted db.json automatically from ${c.label}`);
+        return normalized;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+
 function readData() {
   if (cachedState) {
     const today = todayDateStr();
@@ -310,15 +479,38 @@ function readData() {
     return cachedState;
   }
   if (!fs.existsSync(DB_FILE)) {
+    const recoveredIfDeleted = tryRecoverStateFromFallbacks('');
+    if (recoveredIfDeleted) {
+      cachedState = recoveredIfDeleted;
+      return cachedState;
+    }
     cachedState = emptyState();
     return cachedState;
   }
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf8');
+    if (!raw || !raw.trim()) throw new Error('Empty database file');
     cachedState = normalizeState(JSON.parse(raw));
+    dbReadBlockedByCorruption = false;
     return cachedState;
   } catch (e) {
     console.error('Error reading db.json:', e.message);
+    const qName = `db.corrupt-${Date.now()}.json`;
+    try {
+      fs.copyFileSync(DB_FILE, path.join(path.dirname(DB_FILE), qName));
+    } catch (copyErr) {}
+    const recovered = tryRecoverStateFromFallbacks(qName);
+    if (recovered) {
+      cachedState = recovered;
+      return cachedState;
+    }
+    dbReadBlockedByCorruption = true;
+    lastRecoveryInfo = {
+      recoveredAt: null,
+      sourceFile: null,
+      quarantinedFile: qName,
+      needsManualRestore: true
+    };
     cachedState = emptyState();
     return cachedState;
   }
@@ -432,21 +624,29 @@ function broadcastState(data, metaOnly = false) {
 
 function saveData(data, metaOnly = false) {
   cachedState = data;
+  if (metaOnly && dbReadBlockedByCorruption) {
+    broadcastState(data, metaOnly);
+    return;
+  }
+  if (!metaOnly) {
+    dbReadBlockedByCorruption = false;
+  }
   try {
-    const tmpFile = DB_FILE + '.tmp';
-    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2));
-    fs.renameSync(tmpFile, DB_FILE);
+    writeJsonAtomic(DB_FILE, data, true);
 
     const today = todayDateStr();
-    if (lastBackupDate !== today) {
-      const bDir = getBackupDir();
-      const pwd = getAutoBackupPassword();
-      const ext = (pwd && pwd.length >= 8) ? 'wtbak' : 'json';
-      const backupPath = path.join(bDir, `db_backup_${today}.${ext}`);
-      if (!fs.existsSync(backupPath)) {
-        writeBackupSnapshot(data, 'db_backup', today);
-      }
+    const nowMs = Date.now();
+    const bDir = getBackupDir();
+    const pwd = getAutoBackupPassword();
+    const ext = (pwd && pwd.length >= 8) ? 'wtbak' : 'json';
+    const backupPath = path.join(bDir, `db_backup_${today}.${ext}`);
+    const needNewDaySnap = lastBackupDate !== today || !fs.existsSync(backupPath);
+    const needIntradayRefresh = !metaOnly && (nowMs - lastBackupWriteMs >= AUTO_BACKUP_REFRESH_MS);
+
+    if (needNewDaySnap || needIntradayRefresh) {
+      writeBackupSnapshot(data, 'db_backup', today);
       lastBackupDate = today;
+      lastBackupWriteMs = nowMs;
     }
   } catch (err) {
     console.warn('Persist warning:', err.message);
@@ -709,8 +909,13 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     version: APP_VERSION,
+    dataDir: path.dirname(DB_FILE),
+    dbFile: DB_FILE,
     backupDir: getBackupDir(),
-    autoEncrypt: getAutoBackupPassword().length >= 8
+    protectedOutsideAppDir: isProtectedOutsideAppDir(DB_FILE),
+    portableMode: IS_PORTABLE_MODE,
+    autoEncrypt: getAutoBackupPassword().length >= 8,
+    recoveryInfo: lastRecoveryInfo
   });
 });
 
@@ -1819,16 +2024,100 @@ app.post('/api/backup/encrypted', (req, res) => {
   }
 });
 
+function listSavedSnapshots(limit = 12) {
+  try {
+    const bDir = getBackupDir();
+    if (!fs.existsSync(bDir)) return [];
+    return fs
+      .readdirSync(bDir)
+      .filter(f => (f.startsWith('db_backup_') || f.startsWith('pre_restore_')) && (f.endsWith('.json') || f.endsWith('.wtbak')))
+      .map(name => {
+        const st = fs.statSync(path.join(bDir, name));
+        return {
+          name,
+          sizeBytes: st.size,
+          mtimeMs: Math.floor(st.mtimeMs),
+          encrypted: name.endsWith('.wtbak')
+        };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
+      .slice(0, limit);
+  } catch (e) {
+    return [];
+  }
+}
+
 app.get('/api/backup/config', (req, res) => {
   const cfg = loadRuntimeConfig();
   const envDir = Boolean(process.env.WT_BACKUP_DIR);
   const envPwd = Boolean(process.env.WT_BACKUP_PASSWORD);
   res.json({
+    dataDir: path.dirname(DB_FILE),
+    dbFile: DB_FILE,
     backupDir: getBackupDir(),
     customBackupDir: cfg.backupDir || '',
+    protectedOutsideAppDir: isProtectedOutsideAppDir(DB_FILE),
+    portableMode: IS_PORTABLE_MODE,
     autoEncrypt: getAutoBackupPassword().length >= 8,
-    managedByEnv: { backupDir: envDir, backupPassword: envPwd }
+    managedByEnv: { backupDir: envDir, backupPassword: envPwd },
+    recoveryInfo: lastRecoveryInfo,
+    snapshots: listSavedSnapshots(10)
   });
+});
+
+app.get('/api/backup/list', (req, res) => {
+  res.json({ ok: true, backupDir: getBackupDir(), snapshots: listSavedSnapshots(20) });
+});
+
+app.get('/api/backup/file/:name', (req, res) => {
+  const rawName = String(req.params.name || '');
+  const safeName = path.basename(rawName);
+  if (!safeName || safeName !== rawName || !/^[A-Za-z0-9._-]+\.(json|wtbak)$/.test(safeName)) {
+    return res.status(400).json({ error: 'Invalid snapshot filename' });
+  }
+  const fullPath = path.join(getBackupDir(), safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Snapshot not found' });
+  }
+  res.download(fullPath, safeName);
+});
+
+app.post('/api/backup/restore-local', (req, res) => {
+  try {
+    const rawName = String(req.body?.name || '');
+    const safeName = path.basename(rawName);
+    if (!safeName || safeName !== rawName || !/^[A-Za-z0-9._-]+\.(json|wtbak)$/.test(safeName)) {
+      return res.status(400).json({ error: 'Invalid snapshot filename' });
+    }
+    const fullPath = path.join(getBackupDir(), safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Snapshot file not found' });
+    }
+    const parsedFile = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+    let incoming = parsedFile;
+    if (safeName.endsWith('.wtbak') || (parsedFile && parsedFile.format === 'wtbak')) {
+      const suppliedPwd = String(req.body?.password || '') || getAutoBackupPassword();
+      if (!suppliedPwd) {
+        return res.status(400).json({ error: 'Password required to decrypt this .wtbak snapshot', needsPassword: true });
+      }
+      incoming = decryptPayload(parsedFile, suppliedPwd);
+    }
+    if (!incoming || !Array.isArray(incoming.logs)) {
+      return res.status(400).json({ error: 'Invalid snapshot: missing logs array' });
+    }
+    try {
+      const cur = readData();
+      if (cur.logs && cur.logs.length > 0 && !safeName.startsWith('pre_restore_')) {
+        writeBackupSnapshot(cur, 'pre_restore', `${todayDateStr()}_${Date.now()}`);
+      }
+    } catch (e) {}
+    const migrated = normalizeState(incoming);
+    dbReadBlockedByCorruption = false;
+    saveData(migrated);
+    res.json(readData());
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to restore snapshot' });
+  }
 });
 
 app.post('/api/backup/config', (req, res) => {
@@ -1982,9 +2271,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v50';
+    const CACHE = 'work-tracker-shell-v51';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=49', '/app.js?v=49'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=51', '/app.js?v=51'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {
@@ -2007,4 +2296,19 @@ app.get('/sw.js', (req, res) => {
   `);
 });
 
-app.listen(PORT, HOST, () => console.log(`Work Tracker v${APP_VERSION} running on http://${HOST}:${PORT}`));
+const httpServer = app.listen(PORT, HOST, () => {
+  console.log(`Work Tracker v${APP_VERSION} running on http://${HOST}:${PORT} (Data: ${path.dirname(DB_FILE)})`);
+});
+
+function gracefulFlushAndExit() {
+  try {
+    if (cachedState && !dbReadBlockedByCorruption) {
+      writeJsonAtomic(DB_FILE, cachedState, true);
+    }
+  } catch (e) {}
+  try { httpServer.close(); } catch (e) {}
+  process.exit(0);
+}
+
+process.on('SIGINT', gracefulFlushAndExit);
+process.on('SIGTERM', gracefulFlushAndExit);

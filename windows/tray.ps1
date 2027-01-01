@@ -11,9 +11,22 @@ $AppRoot = Split-Path -Parent $WinDir
 $NodeDir = Join-Path $AppRoot 'node'
 $NodeExe = Join-Path $NodeDir 'node.exe'
 $ServerJs = Join-Path $AppRoot 'server.js'
-$ConfigFile = Join-Path $AppRoot 'config.json'
+$PortableFlag = Join-Path $AppRoot 'portable.mode'
+$DataDir = if ((Test-Path $PortableFlag) -or (-not $env:APPDATA)) { $AppRoot } else { Join-Path $env:APPDATA 'WorkTracker' }
+if (-not (Test-Path $DataDir)) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+}
+$ConfigFile = Join-Path $DataDir 'config.json'
+$LegacyConfigFile = Join-Path $AppRoot 'config.json'
+if (($DataDir -ne $AppRoot) -and (-not (Test-Path $ConfigFile)) -and (Test-Path $LegacyConfigFile)) {
+    Copy-Item -LiteralPath $LegacyConfigFile -Destination $ConfigFile -Force -ErrorAction SilentlyContinue
+}
 $IconPath = Join-Path $WinDir 'worktracker.ico'
-$ProfileDir = Join-Path $WinDir 'profile'
+$ProfileDir = Join-Path $DataDir 'browser-profile'
+$LegacyProfileDir = Join-Path $WinDir 'profile'
+if ((-not (Test-Path $ProfileDir)) -and (Test-Path $LegacyProfileDir)) {
+    $ProfileDir = $LegacyProfileDir
+}
 $TrayPs1 = Join-Path $WinDir 'tray.ps1'
 $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
@@ -159,13 +172,14 @@ if (-not $createdNew) {
 }
 
 $script:ServerProc = $null
+$script:IsStopping = $false
 
 function Start-LocalServer {
     $port = Get-AppPort
     if (Test-ServerHealth -Port $port) { return $true }
     if (-not (Test-Path $NodeExe)) {
         [System.Windows.Forms.MessageBox]::Show(
-            'Portable Node.js is missing. Please run windows\Setup-WorkTracker.bat first.',
+            'Portable Node.js is missing. Please run Start-WorkTracker.bat or windows\Setup-WorkTracker.bat first.',
             'Work Tracker',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -179,6 +193,8 @@ function Start-LocalServer {
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
     $psi.CreateNoWindow = $true
     $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables['WT_DATA_DIR'] = $DataDir
+    $psi.EnvironmentVariables['WT_MIGRATE_LEGACY'] = if ($DataDir -ne $AppRoot) { '1' } else { '0' }
     $script:ServerProc = [System.Diagnostics.Process]::Start($psi)
 
     for ($i = 0; $i -lt 30; $i++) {
@@ -196,6 +212,14 @@ function Stop-LocalServer {
         } catch {}
     }
     $script:ServerProc = $null
+    try {
+        $orphans = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ExecutablePath -and ($_.ExecutablePath -ieq $NodeExe)
+        }
+        foreach ($op in $orphans) {
+            Stop-Process -Id $op.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
 }
 
 # Start server before showing tray
@@ -233,7 +257,9 @@ $miBrowser.Add_Click({
 
 $miRestart = New-Object System.Windows.Forms.ToolStripMenuItem('Restart Local Server')
 $miRestart.Add_Click({
+    $script:IsStopping = $true
     Stop-LocalServer
+    $script:IsStopping = $false
     $ok = Start-LocalServer
     $p = Get-AppPort
     if ($ok) {
@@ -259,7 +285,9 @@ $miLan.Add_Click({
     $cfg.lanAccess = $miLan.Checked
     $cfg.host = if ($miLan.Checked) { '0.0.0.0' } else { '127.0.0.1' }
     Save-AppConfig -Cfg $cfg
+    $script:IsStopping = $true
     Stop-LocalServer
+    $script:IsStopping = $false
     Start-LocalServer | Out-Null
     $p = [int]$cfg.port
     if ($miLan.Checked) {
@@ -270,6 +298,12 @@ $miLan.Add_Click({
     }
 })
 
+$miDataFolder = New-Object System.Windows.Forms.ToolStripMenuItem('Open Data & Backups Folder')
+$miDataFolder.Add_Click({
+    if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
+    Start-Process 'explorer.exe' -ArgumentList "`"$DataDir`""
+})
+
 $miFolder = New-Object System.Windows.Forms.ToolStripMenuItem('Open App Folder')
 $miFolder.Add_Click({
     Start-Process 'explorer.exe' -ArgumentList "`"$AppRoot`""
@@ -277,6 +311,8 @@ $miFolder.Add_Click({
 
 $miQuit = New-Object System.Windows.Forms.ToolStripMenuItem('Quit Work Tracker')
 $miQuit.Add_Click({
+    $script:IsStopping = $true
+    if ($watchdogTimer) { $watchdogTimer.Stop() }
     $trayIcon.Visible = $false
     $trayIcon.Dispose()
     Stop-LocalServer
@@ -289,6 +325,7 @@ $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 $menu.Items.Add($miRestart) | Out-Null
 $menu.Items.Add($miAutoStart) | Out-Null
 $menu.Items.Add($miLan) | Out-Null
+$menu.Items.Add($miDataFolder) | Out-Null
 $menu.Items.Add($miFolder) | Out-Null
 $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 $menu.Items.Add($miQuit) | Out-Null
@@ -304,6 +341,26 @@ $trayIcon.Add_MouseClick({
     }
 })
 
+# Background watchdog: silently revive local Node server if it ever exits unexpectedly
+$watchdogTimer = New-Object System.Windows.Forms.Timer
+$watchdogTimer.Interval = 15000
+$watchdogTimer.Add_Tick({
+    if ($script:IsStopping) { return }
+    if ($script:ServerProc -and $script:ServerProc.HasExited) {
+        Start-LocalServer | Out-Null
+    }
+})
+$watchdogTimer.Start()
+
+try {
+    [Microsoft.Win32.SystemEvents]::add_SessionEnding({
+        $script:IsStopping = $true
+        if ($watchdogTimer) { $watchdogTimer.Stop() }
+        Stop-LocalServer
+        if ($trayIcon) { $trayIcon.Visible = $false }
+    })
+} catch {}
+
 if (-not $Silent -and $started) {
     Open-AppWindow -Url "http://127.0.0.1:$port"
 } elseif ($Silent) {
@@ -313,6 +370,11 @@ if (-not $Silent -and $started) {
 try {
     [System.Windows.Forms.Application]::Run()
 } finally {
+    $script:IsStopping = $true
+    if ($watchdogTimer) {
+        $watchdogTimer.Stop()
+        $watchdogTimer.Dispose()
+    }
     Stop-LocalServer
     if ($trayIcon) { $trayIcon.Dispose() }
     if ($mutex) {

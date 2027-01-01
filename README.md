@@ -35,13 +35,13 @@ Runs with a **single dependency (`express`)**, stores everything in a clean loca
 ### Option 1: Standalone Windows Desktop App (No Server Needed)
 Best if you want Work Tracker running locally on your PC with zero manual Node.js setup.
 
-1. Download **`WorkTracker-Desktop-v2.7.1.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
+1. Download **`WorkTracker-Desktop-v2.7.2.zip`** and extract it to a permanent folder (e.g., `D:\Apps\WorkTracker`).
 2. Double-click **`Start-WorkTracker.bat`** (or **`windows\Setup-WorkTracker.bat`**).
    - Automatically downloads portable Node.js LTS inside the app folder on first run (no system-wide install).
    - Installs `express` and creates a VBS-free **Work Tracker** Start Menu shortcut with a custom icon.
 3. Launch **Work Tracker** anytime from the Start Menu or `Start-WorkTracker.bat`. Right-click the System Tray icon to enable **Start with Windows (Silent Tray)** or **Allow Phone on Wi-Fi (LAN)**.
 
-> **Updating an existing Desktop folder:** Extract and overwrite the new files (`Start-WorkTracker.bat`, `server.js`, `package.json`, `public/`, and `windows/`) into your existing folder, then run **`windows\Setup-WorkTracker.bat`** once — your `db.json`, `config.json`, `backups/`, and `node/` runtime remain completely untouched while your Start Menu shortcut and running local server refresh automatically.
+> **Protected Data Storage & Easy Updates (v2.7.2+):** On Windows, Work Tracker automatically stores and migrates your live `db.json`, `config.json`, custom wallpaper, and `backups/` into **`%APPDATA%\WorkTracker`** (accessible anytime via right-click Tray → **Open Data & Backups Folder**). Even if you accidentally delete the application folder when updating, your data and backups remain 100% safe. *(Need a 100% self-contained USB stick folder instead? Create an empty `portable.mode` file next to `server.js`.)*
 
 ---
 
@@ -64,7 +64,7 @@ docker compose up -d
 Set `WT_BACKUP_PASSWORD` in your environment or `.env` file to automatically encrypt scheduled/automatic backups into `./data/backups/*.wtbak`.
 
 #### C) Connect from Windows with the Thin Tray Client (< 30 KB)
-1. Download **`WorkTracker-ServerClient-v2.7.1.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
+1. Download **`WorkTracker-ServerClient-v2.7.2.zip`** and extract it anywhere (e.g., `D:\Apps\WorkTracker-Client`).
 2. Double-click **`Setup-ServerClient.bat`**, enter your server URL (e.g., `http://192.168.1.100:1234` or your Tailscale/domain URL), and click **Save & Connect**.
 3. Zero Node.js, zero local server — opens your hosted Work Tracker in a dedicated app window with a System Tray icon and optional **Start with Windows (Silent Tray)**.
 
@@ -79,7 +79,7 @@ Environment variables override `config.json` values:
 | `port` | `PORT` | `1234` | HTTP listening port |
 | `host` | `HOST` | `127.0.0.1` (`0.0.0.0` if `lanAccess: true`) | Bind address |
 | `lanAccess` | — | `false` | Bind to `0.0.0.0` so phones on the same Wi-Fi can connect |
-| — | `WT_DB_FILE` | `./db.json` | Path to the JSON database file |
+| — | `WT_DATA_DIR` / `WT_DB_FILE` | `%APPDATA%\WorkTracker` (Win) / `./` (Linux) | Data folder or explicit JSON database path |
 | `backupDir` | `WT_BACKUP_DIR` | `./backups` | Folder where automatic backups are saved |
 | `backupPassword` | `WT_BACKUP_PASSWORD` | `""` | If set, automatic backups are AES-256-GCM encrypted (`.wtbak`) |
 

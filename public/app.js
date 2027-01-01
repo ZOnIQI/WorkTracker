@@ -3999,11 +3999,142 @@ function setBackupStatus(msg, isError = false) {
   el.classList.toggle('error', Boolean(isError));
 }
 
+let _latestStoragePaths = { db: '', backup: '' };
+
+function _formatBytesShort(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function copyStoragePath(kind) {
+  const val = kind === 'db' ? _latestStoragePaths.db : _latestStoragePaths.backup;
+  if (!val) return;
+  try {
+    await navigator.clipboard.writeText(val);
+    setBackupStatus(`Copied path: ${val}`);
+  } catch (e) {
+    setBackupStatus(val);
+  }
+}
+
+function renderSavedSnapshotsList(snapshots) {
+  const wrap = document.getElementById('savedSnapshotsWrap');
+  const listEl = document.getElementById('savedSnapshotsList');
+  if (!wrap || !listEl) return;
+  if (!Array.isArray(snapshots) || snapshots.length === 0) {
+    wrap.style.display = 'none';
+    listEl.innerHTML = '';
+    return;
+  }
+  wrap.style.display = 'block';
+  listEl.innerHTML = snapshots.map(s => {
+    const dt = s.mtimeMs ? new Date(s.mtimeMs).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const encTag = s.encrypted ? 'AES-256' : 'Plain';
+    const safeAttr = escapeHtml(s.name);
+    return `<div class="snapshot-item-row">
+      <div class="snapshot-item-meta">
+        <span class="snapshot-item-name" title="${safeAttr}">${safeAttr}</span>
+        <span class="snapshot-item-sub">${escapeHtml(dt)} · ${_formatBytesShort(s.sizeBytes)} · ${encTag}</span>
+      </div>
+      <div class="snapshot-item-actions">
+        <button type="button" class="btn btn-secondary snapshot-mini-btn" onclick="downloadLocalSnapshot('${safeAttr}')">Download</button>
+        <button type="button" class="btn btn-pause snapshot-mini-btn" onclick="restoreLocalSnapshot('${safeAttr}', ${Boolean(s.encrypted)})">Restore</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function downloadLocalSnapshot(name) {
+  if (!name) return;
+  location.href = `/api/backup/file/${encodeURIComponent(name)}`;
+}
+
+async function restoreLocalSnapshot(name, isEncrypted) {
+  if (!name) return;
+  if (!confirm(`Restore database from "${name}"? A pre-restore safety snapshot of your current logs will be saved automatically first.`)) {
+    return;
+  }
+  let password = '';
+  if (isEncrypted) {
+    const entered = prompt(`Enter decryption password for "${name}" (leave blank to try saved Auto-Encryption password):`, '');
+    if (entered === null) return;
+    password = entered;
+  }
+  setBackupStatus(`Restoring ${name}...`);
+  try {
+    const resp = await fetch('/api/backup/restore-local', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, password })
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      return setBackupStatus(data.error || 'Snapshot restore failed.', true);
+    }
+    document.getElementById('settingsModal')?.close();
+    applyServerState(data, false);
+    showUndoToast(`Restored snapshot ${name}`, null);
+  } catch (e) {
+    setBackupStatus('Failed to restore snapshot.', true);
+  }
+}
+
+async function clearAutoEncryptionPassword() {
+  try {
+    const resp = await fetch('/api/backup/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clearPassword: true })
+    });
+    const res = await resp.json();
+    if (!resp.ok) return setBackupStatus(res.error || 'Failed to update encryption setting.', true);
+    setBackupStatus('Auto-encryption disabled. Future daily snapshots will save as plain JSON.');
+    loadBackupConfigUI();
+  } catch (e) {
+    setBackupStatus('Failed to reach server.', true);
+  }
+}
+
 async function loadBackupConfigUI() {
   try {
     const res = await fetch('/api/backup/config').then(r => r.json());
     const dirEl = document.getElementById('cfgBackupDir');
     const badge = document.getElementById('autoEncryptBadge');
+    const safetyBadge = document.getElementById('storageSafetyBadge');
+    const dbPathEl = document.getElementById('activeDbPathText');
+    const bkpPathEl = document.getElementById('activeBackupPathText');
+    const clearBtn = document.getElementById('clearAutoEncBtn');
+    const recBox = document.getElementById('recoveryAlertBox');
+
+    _latestStoragePaths.db = res.dbFile || '';
+    _latestStoragePaths.backup = res.backupDir || '';
+
+    if (dbPathEl) {
+      dbPathEl.textContent = res.dbFile || './db.json';
+      dbPathEl.title = res.dbFile || '';
+    }
+    if (bkpPathEl) {
+      bkpPathEl.textContent = res.backupDir || './backups';
+      bkpPathEl.title = res.backupDir || '';
+    }
+    if (safetyBadge) {
+      const externalSafe = Boolean(res.protectedOutsideAppDir);
+      safetyBadge.textContent = externalSafe ? 'Protected (External)' : (res.portableMode ? 'Portable Folder' : 'App Folder');
+      safetyBadge.classList.toggle('encrypted', externalSafe);
+    }
+    if (recBox) {
+      if (res.recoveryInfo && res.recoveryInfo.sourceFile) {
+        recBox.style.display = 'block';
+        recBox.textContent = `Auto-recovered database from ${res.recoveryInfo.sourceFile} (damaged file preserved as ${res.recoveryInfo.quarantinedFile || 'backup'}).`;
+      } else if (res.recoveryInfo && res.recoveryInfo.needsManualRestore) {
+        recBox.style.display = 'block';
+        recBox.textContent = `Corrupted database quarantined as ${res.recoveryInfo.quarantinedFile}. Restore an encrypted .wtbak snapshot below.`;
+      } else {
+        recBox.style.display = 'none';
+      }
+    }
     if (dirEl) {
       dirEl.value = res.customBackupDir || '';
       dirEl.placeholder = res.backupDir || 'Default: ./backups';
@@ -4012,6 +4143,10 @@ async function loadBackupConfigUI() {
       badge.textContent = res.autoEncrypt ? 'AES-256 ON' : 'Plain';
       badge.classList.toggle('encrypted', Boolean(res.autoEncrypt));
     }
+    if (clearBtn) {
+      clearBtn.style.display = (res.autoEncrypt && !(res.managedByEnv && res.managedByEnv.backupPassword)) ? 'inline-flex' : 'none';
+    }
+    renderSavedSnapshotsList(res.snapshots || []);
   } catch (e) {}
 }
 
@@ -4048,6 +4183,7 @@ async function runBackupNow() {
     const res = await resp.json();
     if (!resp.ok) return setBackupStatus(res.error || 'Backup failed.', true);
     setBackupStatus(`Saved ${res.file} (${res.encrypted ? 'AES-256 Encrypted' : 'Plain JSON'})`);
+    loadBackupConfigUI();
   } catch (e) {
     setBackupStatus('Backup failed.', true);
   }
