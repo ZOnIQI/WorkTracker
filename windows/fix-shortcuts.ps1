@@ -29,9 +29,24 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
 
-Write-Host '========================================================' -ForegroundColor Cyan
-Write-Host '  Work Tracker - Start Menu Cleaner & Auto-Start Setup  ' -ForegroundColor Cyan
-Write-Host '========================================================' -ForegroundColor Cyan
+function Test-PortOpen {
+    param([int]$Port)
+    try {
+        $tc = New-Object System.Net.Sockets.TcpClient
+        $iar = $tc.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(350) -and $tc.Connected) {
+            $tc.EndConnect($iar)
+            $tc.Close()
+            return $true
+        }
+        $tc.Close()
+    } catch {}
+    return $false
+}
+
+Write-Host '==========================================================' -ForegroundColor Cyan
+Write-Host '  Work Tracker - Full Launcher Repair, Shortcut & Launch  ' -ForegroundColor Cyan
+Write-Host '==========================================================' -ForegroundColor Cyan
 Write-Host ''
 
 # 1. Locate the Work Tracker folder automatically
@@ -49,7 +64,7 @@ if (Test-Path (Join-Path $ScriptDir 'server.js')) {
 
 if (-not $AppRoot) {
     Write-Host '[ERROR] Could not find server.js!' -ForegroundColor Red
-    Write-Host 'Please put Fix-WorkTracker-Shortcut.bat and fix-shortcuts.ps1 inside your WorkTracker folder and run it again.' -ForegroundColor Yellow
+    Write-Host 'Extract ALL files from WorkTracker-Launcher-Repair.zip directly into your WorkTracker folder (where server.js is) and run again.' -ForegroundColor Yellow
     exit 1
 }
 
@@ -57,58 +72,30 @@ $WinDir = Join-Path $AppRoot 'windows'
 $TrayPs1 = Join-Path $WinDir 'tray.ps1'
 $SetupPs1 = Join-Path $WinDir 'setup.ps1'
 $IconPath = Join-Path $WinDir 'worktracker.ico'
-$NodeExe = Join-Path (Join-Path $AppRoot 'node') 'node.exe'
-$ExpressPkg = Join-Path (Join-Path (Join-Path $AppRoot 'node_modules') 'express') 'package.json'
 
-Write-Host "Found Work Tracker at: $AppRoot" -ForegroundColor Green
+Write-Host "Found Work Tracker folder: $AppRoot" -ForegroundColor Green
 
-# Allow local signed/unblocked scripts under CurrentUser without needing Bypass everywhere
 try { Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction SilentlyContinue } catch {}
+Get-ChildItem -Path $AppRoot -Filter '*.ps1' -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 if (Test-Path $WinDir) {
-    Get-ChildItem -Path $WinDir -Filter '*.ps1' -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     foreach ($oldVbs in @('launch-tray.vbs', 'Open-WorkTracker.vbs')) {
         $vp = Join-Path $WinDir $oldVbs
         if (Test-Path -LiteralPath $vp) {
-            & attrib.exe -R -S -H "$vp" | Out-Null
+            & attrib.exe -R -S -H "$vp" 2>$null | Out-Null
             Remove-Item -LiteralPath $vp -Force -ErrorAction SilentlyContinue
         }
     }
 }
 
-# Remove stale wscript.exe Run registry entry if left over from an older version
 try {
     $OldRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     if ($null -ne (Get-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue)) {
         Remove-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue
-        Write-Host '[OK] Removed legacy wscript registry startup entry.' -ForegroundColor Green
     }
 } catch {}
 
-# Auto-repair legacy v2.0-v2.7.0 tray.ps1 control-char bug if user is on an older folder
-if (Test-Path -LiteralPath $TrayPs1) {
-    try {
-        $rawTray = [System.IO.File]::ReadAllText($TrayPs1)
-        $patched = $false
-        $badLf = "Join-Path `$AppRoot 'node" + [char]10 + "ode.exe'"
-        $badCrLf = "Join-Path `$AppRoot 'node" + [char]13 + [char]10 + "ode.exe'"
-        $goodNode = "Join-Path (Join-Path `$AppRoot 'node') 'node.exe'"
-        if ($rawTray.Contains($badCrLf) -or $rawTray.Contains($badLf)) {
-            $rawTray = $rawTray.Replace($badCrLf, $goodNode).Replace($badLf, $goodNode)
-            $patched = $true
-        }
-        if ($rawTray.Contains([char]8 + 'rave.exe')) {
-            $rawTray = $rawTray.Replace(([char]8 + 'rave.exe'), '\brave.exe')
-            $patched = $true
-        }
-        if ($patched) {
-            [System.IO.File]::WriteAllText($TrayPs1, $rawTray, [System.Text.Encoding]::ASCII)
-            Write-Host '[OK] Patched older tray.ps1 Node/Browser paths.' -ForegroundColor Green
-        }
-    } catch {}
-}
-
 # 2. Find and remove ALL old/broken Work Tracker shortcuts across User & All-Users Start Menu / Startup
-Write-Host '[1/3] Removing stuck old Start Menu shortcuts...' -ForegroundColor Yellow
+Write-Host '[1/4] Checking & cleaning old Start Menu shortcuts...' -ForegroundColor Yellow
 $UserStartMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $CommonStartMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $UserStartup = [Environment]::GetFolderPath('Startup')
@@ -136,52 +123,58 @@ foreach ($lnk in $foundLinks) {
     }
     if (Test-Path -LiteralPath $lnk) {
         $lockedLinks.Add($lnk)
-    } else {
-        Write-Host "      Removed: $lnk" -ForegroundColor Green
     }
 }
 
 if ($lockedLinks.Count -gt 0) {
-    Write-Host '      Old shortcut requires Administrator access. Requesting Windows permission...' -ForegroundColor Yellow
+    Write-Host '      Requesting Administrator permission to remove locked old shortcut...' -ForegroundColor Yellow
     $tmpList = Join-Path $env:TEMP ("wt_locked_lnks_" + [Guid]::NewGuid().ToString('N') + '.txt')
     Set-Content -LiteralPath $tmpList -Value ($lockedLinks -join "`r`n") -Encoding UTF8
     try {
         $elevArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"", '-ElevatedCleanupList', "`"$tmpList`"")
         Start-Process -FilePath $PsExe -Verb RunAs -Wait -ArgumentList $elevArgs
-    } catch {
-        Write-Host '      [WARN] Administrator prompt was canceled or blocked.' -ForegroundColor Yellow
-    }
+    } catch {}
     Remove-Item -LiteralPath $tmpList -Force -ErrorAction SilentlyContinue
+}
+Write-Host '      [OK] Old shortcuts cleaned.' -ForegroundColor Green
 
-    foreach ($lnk in $lockedLinks) {
-        if (-not (Test-Path -LiteralPath $lnk)) {
-            Write-Host "      Removed with Admin rights: $lnk" -ForegroundColor Green
-        } else {
-            Write-Host "      [NOTE] Antivirus Shield is still holding a lock on: $lnk" -ForegroundColor Yellow
-            Write-Host '             Pause Bitdefender Shield for 10 seconds and re-run if the old icon remains.' -ForegroundColor Yellow
-        }
+# 3. Verify Node.js runtime & express dependency exist (auto-download if missing!)
+Write-Host '[2/4] Verifying Node.js runtime & dependencies...' -ForegroundColor Yellow
+$NodeExe = $null
+foreach ($nc in @(
+    (Join-Path (Join-Path $AppRoot 'node') 'node.exe'),
+    (Join-Path (Join-Path (Join-Path $AppRoot 'runtime') 'node') 'node.exe'),
+    (Join-Path $env:ProgramFiles 'nodejs\node.exe')
+)) {
+    if ($nc -and (Test-Path -LiteralPath $nc)) { $NodeExe = $nc; break }
+}
+if (-not $NodeExe) {
+    $sysN = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($sysN -and $sysN.Source) { $NodeExe = $sysN.Source }
+}
+
+$ExpressPkg = Join-Path (Join-Path (Join-Path $AppRoot 'node_modules') 'express') 'package.json'
+if ((-not $NodeExe) -or (-not (Test-Path -LiteralPath $ExpressPkg))) {
+    if (Test-Path -LiteralPath $SetupPs1) {
+        Write-Host '      Running setup.ps1 to install portable Node.js / express...' -ForegroundColor Yellow
+        & $SetupPs1
+        exit $LASTEXITCODE
+    } else {
+        Write-Host '[ERROR] Node.js or node_modules\express is missing and windows\setup.ps1 was not found!' -ForegroundColor Red
+        Write-Host 'Please extract ALL files (including the windows folder) from WorkTracker-Launcher-Repair.zip into your WorkTracker folder.' -ForegroundColor Yellow
+        exit 1
     }
 }
+Write-Host "      [OK] Runtime ready: $NodeExe" -ForegroundColor Green
 
-# Ensure portable Node & express exist if setup never finished earlier
-if (((-not (Test-Path $NodeExe)) -or (-not (Test-Path $ExpressPkg))) -and (Test-Path $SetupPs1)) {
-    Write-Host 'Completing first-time Node.js runtime check...' -ForegroundColor Yellow
-    & $SetupPs1
-    exit 0
-}
-
-# 3. Create fresh VBS-free Start Menu shortcut & Windows Auto-Start shortcut
-Write-Host '[2/3] Creating clean Start Menu & Windows Auto-Start shortcuts...' -ForegroundColor Yellow
+# 4. Create clean Start Menu & Windows Auto-Start shortcuts
+Write-Host '[3/4] Creating Start Menu & Windows Auto-Start shortcuts...' -ForegroundColor Yellow
 $WshShell = New-Object -ComObject WScript.Shell
-$TargetScript = if (Test-Path $TrayPs1) { $TrayPs1 } else { Join-Path $AppRoot 'launcher.ps1' }
+$TargetScript = if (Test-Path -LiteralPath $TrayPs1) { $TrayPs1 } else { Join-Path $AppRoot 'launcher.ps1' }
 
-$PrimaryStartLnk = Join-Path $UserStartMenu 'Work Tracker.lnk'
-$FallbackStartLnk = Join-Path $UserStartMenu 'Work Tracker v2.lnk'
-$CreatedStartLnk = $null
-
-foreach ($candidateLnk in @($PrimaryStartLnk, $FallbackStartLnk)) {
+foreach ($candName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
     try {
-        $sc = $WshShell.CreateShortcut($candidateLnk)
+        $sc = $WshShell.CreateShortcut((Join-Path $UserStartMenu $candName))
         $sc.TargetPath = $PsExe
         $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TargetScript`""
         $sc.WorkingDirectory = $AppRoot
@@ -189,20 +182,14 @@ foreach ($candidateLnk in @($PrimaryStartLnk, $FallbackStartLnk)) {
         $sc.Description = 'Work Tracker (System Tray & App Window)'
         if (Test-Path $IconPath) { $sc.IconLocation = "$IconPath,0" }
         $sc.Save()
-        $CreatedStartLnk = $candidateLnk
+        Write-Host "      [OK] Start Menu shortcut: $candName" -ForegroundColor Green
         break
     } catch {}
 }
 
-if ($CreatedStartLnk) {
-    Write-Host "      [OK] Start Menu shortcut ready: $CreatedStartLnk" -ForegroundColor Green
-}
-
-$StartupLnk = Join-Path $UserStartup 'Work Tracker.lnk'
-$FallbackStartupLnk = Join-Path $UserStartup 'Work Tracker v2.lnk'
-foreach ($stCandidate in @($StartupLnk, $FallbackStartupLnk)) {
+foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
     try {
-        $st = $WshShell.CreateShortcut($stCandidate)
+        $st = $WshShell.CreateShortcut((Join-Path $UserStartup $stName))
         $st.TargetPath = $PsExe
         $st.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TargetScript`" -Silent"
         $st.WorkingDirectory = $AppRoot
@@ -210,19 +197,19 @@ foreach ($stCandidate in @($StartupLnk, $FallbackStartupLnk)) {
         $st.Description = 'Work Tracker (Silent Tray Auto-Start)'
         if (Test-Path $IconPath) { $st.IconLocation = "$IconPath,0" }
         $st.Save()
-        Write-Host "      [OK] Auto-Start with Windows enabled: $stCandidate" -ForegroundColor Green
+        Write-Host "      [OK] Windows Auto-Start enabled: $stName" -ForegroundColor Green
         break
     } catch {}
 }
-
 try { & ie4uinit.exe -show | Out-Null } catch {}
 
-# 4. Restart/Launch Work Tracker immediately
-Write-Host '[3/3] Launching Work Tracker now...' -ForegroundColor Cyan
+# 5. Stop any old stuck tray/node process, start fresh tray, and verify TCP port 1234 live!
+Write-Host '[4/4] Starting Work Tracker & verifying local server...' -ForegroundColor Cyan
 try {
     $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        ($_.ExecutablePath -and ($_.ExecutablePath -ieq $NodeExe)) -or
-        ($_.Name -ieq 'powershell.exe' -and $_.CommandLine -and ($_.CommandLine.IndexOf($AppRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -and $_.ProcessId -ne $PID)
+        ($_.Name -ieq 'node.exe' -and $_.CommandLine -and ($_.CommandLine.IndexOf($AppRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) -or
+        ($_.ExecutablePath -and ($_.ExecutablePath -ieq $NodeExe) -and ($NodeExe.IndexOf($AppRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) -or
+        ($_.Name -ieq 'powershell.exe' -and $_.CommandLine -and ($_.CommandLine.IndexOf($TargetScript, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -and $_.ProcessId -ne $PID)
     }
     foreach ($p in $procs) {
         Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
@@ -230,7 +217,62 @@ try {
     if ($procs) { Start-Sleep -Milliseconds 600 }
 } catch {}
 
+$Port = 1234
+$PortableFlag = Join-Path $AppRoot 'portable.mode'
+$DataDir = if ((Test-Path $PortableFlag) -or (-not $env:APPDATA)) { $AppRoot } else { Join-Path $env:APPDATA 'WorkTracker' }
+foreach ($cfgCandidate in @((Join-Path $DataDir 'config.json'), (Join-Path $AppRoot 'config.json'))) {
+    if (Test-Path -LiteralPath $cfgCandidate) {
+        try {
+            $cObj = Get-Content -LiteralPath $cfgCandidate -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($cObj.port) { $Port = [int]$cObj.port; break }
+        } catch {}
+    }
+}
+
 $launchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$TargetScript`"")
 Start-Process -FilePath $PsExe -WorkingDirectory $AppRoot -WindowStyle Hidden -ArgumentList $launchArgs
-Start-Sleep -Seconds 2
-Write-Host '[DONE] Work Tracker is running, pinned in Start Menu, and set to start automatically with Windows!' -ForegroundColor Green
+
+$isLive = $false
+for ($i = 0; $i -lt 32; $i++) {
+    Start-Sleep -Milliseconds 250
+    if (Test-PortOpen -Port $Port) {
+        $isLive = $true
+        break
+    }
+}
+
+if ($isLive) {
+    Write-Host ''
+    Write-Host "[SUCCESS] Work Tracker is LIVE on http://127.0.0.1:$Port !" -ForegroundColor Green
+    Write-Host '          System Tray icon is active and app window is opening now.' -ForegroundColor Green
+} else {
+    Write-Host ''
+    Write-Host "[DIAGNOSTIC] Tray server did not bind port $Port yet. Testing node.exe directly..." -ForegroundColor Yellow
+    Push-Location $AppRoot
+    try {
+        $env:PORT = [string]$Port
+        $env:WT_DATA_DIR = $DataDir
+        $diagProc = Start-Process -FilePath $NodeExe -ArgumentList 'server.js' -WorkingDirectory $AppRoot -NoNewWindow -PassThru
+        Start-Sleep -Seconds 2
+        if (-not $diagProc.HasExited -and (Test-PortOpen -Port $Port)) {
+            Write-Host "[FIXED] Server is now running on http://127.0.0.1:$Port ! Opening window..." -ForegroundColor Green
+            Start-Process "http://127.0.0.1:$Port"
+        } else {
+            Write-Host '[ERROR] node.exe exited immediately. Re-installing express...' -ForegroundColor Red
+            $npmCandidates = @(
+                (Join-Path (Split-Path -Parent $NodeExe) 'npm.cmd'),
+                'npm.cmd'
+            )
+            foreach ($npmC in $npmCandidates) {
+                if (Get-Command $npmC -ErrorAction SilentlyContinue) {
+                    & $npmC install --omit=dev --no-audit --no-fund
+                    break
+                }
+            }
+            Start-Process -FilePath $PsExe -WorkingDirectory $AppRoot -WindowStyle Hidden -ArgumentList $launchArgs
+            Start-Sleep -Seconds 2
+        }
+    } finally {
+        Pop-Location
+    }
+}

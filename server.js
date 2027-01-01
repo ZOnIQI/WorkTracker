@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.7.3';
+const APP_VERSION = '2.7.4';
 const PORTABLE_FLAG_FILE = path.join(__dirname, 'portable.mode');
 const IS_PORTABLE_MODE = fs.existsSync(PORTABLE_FLAG_FILE);
 const IS_WINDOWS_APPDATA_DEFAULT =

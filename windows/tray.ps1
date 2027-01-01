@@ -8,8 +8,6 @@ Add-Type -AssemblyName System.Drawing
 
 $WinDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppRoot = Split-Path -Parent $WinDir
-$NodeDir = Join-Path $AppRoot 'node'
-$NodeExe = Join-Path $NodeDir 'node.exe'
 $ServerJs = Join-Path $AppRoot 'server.js'
 $PortableFlag = Join-Path $AppRoot 'portable.mode'
 $DataDir = if ((Test-Path $PortableFlag) -or (-not $env:APPDATA)) { $AppRoot } else { Join-Path $env:APPDATA 'WorkTracker' }
@@ -21,6 +19,7 @@ $LegacyConfigFile = Join-Path $AppRoot 'config.json'
 if (($DataDir -ne $AppRoot) -and (-not (Test-Path $ConfigFile)) -and (Test-Path $LegacyConfigFile)) {
     Copy-Item -LiteralPath $LegacyConfigFile -Destination $ConfigFile -Force -ErrorAction SilentlyContinue
 }
+$ErrLogFile = Join-Path $DataDir 'server-error.log'
 $IconPath = Join-Path $WinDir 'worktracker.ico'
 $ProfileDir = Join-Path $DataDir 'browser-profile'
 $LegacyProfileDir = Join-Path $WinDir 'profile'
@@ -33,6 +32,18 @@ if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
 $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
 $LegacyRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $LegacyRunName = 'WorkTrackerV2'
+
+function Find-NodeExe {
+    $c1 = Join-Path (Join-Path $AppRoot 'node') 'node.exe'
+    if (Test-Path -LiteralPath $c1) { return $c1 }
+    $c2 = Join-Path (Join-Path (Join-Path $AppRoot 'runtime') 'node') 'node.exe'
+    if (Test-Path -LiteralPath $c2) { return $c2 }
+    $c3 = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+    if (Test-Path -LiteralPath $c3) { return $c3 }
+    $sys = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($sys -and $sys.Source) { return $sys.Source }
+    return $null
+}
 
 function Get-AppConfig {
     $cfg = @{
@@ -69,8 +80,14 @@ function Get-AppPort {
 function Test-ServerHealth {
     param([int]$Port)
     try {
-        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
-        if ($resp -and $resp.ok) { return $true }
+        $tc = New-Object System.Net.Sockets.TcpClient
+        $iar = $tc.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(350) -and $tc.Connected) {
+            $tc.EndConnect($iar)
+            $tc.Close()
+            return $true
+        }
+        $tc.Close()
     } catch {}
     return $false
 }
@@ -87,7 +104,7 @@ function Find-AppBrowser {
         (Join-Path $env:LOCALAPPDATA 'BraveSoftware\Brave-Browser\Application\brave.exe')
     )
     foreach ($p in $candidates) {
-        if ($p -and (Test-Path $p)) { return $p }
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
     }
     return $null
 }
@@ -96,7 +113,7 @@ function Open-AppWindow {
     param([string]$Url)
     $browser = Find-AppBrowser
     if ($browser) {
-        if (-not (Test-Path $ProfileDir)) {
+        if (-not (Test-Path -LiteralPath $ProfileDir)) {
             New-Item -ItemType Directory -Path $ProfileDir -Force | Out-Null
         }
         $argList = @(
@@ -106,7 +123,7 @@ function Open-AppWindow {
             '--no-first-run',
             '--no-default-browser-check'
         )
-        Start-Process -FilePath $browser -ArgumentList $argList
+        Start-Process -FilePath $browser -WindowStyle Normal -ArgumentList $argList
     } else {
         Start-Process $Url
     }
@@ -131,25 +148,34 @@ function Set-AutoStartEnabled {
     } catch {}
     if ($Enable) {
         $WshShell = New-Object -ComObject WScript.Shell
-        $Shortcut = $WshShell.CreateShortcut($StartupLnk)
-        $Shortcut.TargetPath = $PsExe
-        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
-        $Shortcut.WorkingDirectory = $AppRoot
-        $Shortcut.WindowStyle = 7
-        $Shortcut.Description = 'Work Tracker v2 (Silent Tray Auto-Start)'
-        if (Test-Path $IconPath) {
-            $Shortcut.IconLocation = "$IconPath,0"
+        foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+            try {
+                $Shortcut = $WshShell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) $stName))
+                $Shortcut.TargetPath = $PsExe
+                $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+                $Shortcut.WorkingDirectory = $AppRoot
+                $Shortcut.WindowStyle = 7
+                $Shortcut.Description = 'Work Tracker v2 (Silent Tray Auto-Start)'
+                if (Test-Path $IconPath) { $Shortcut.IconLocation = "$IconPath,0" }
+                $Shortcut.Save()
+                break
+            } catch {}
         }
-        $Shortcut.Save()
     } else {
-        if (Test-Path $StartupLnk) {
-            Remove-Item -LiteralPath $StartupLnk -Force -ErrorAction SilentlyContinue
+        foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+            $sp = Join-Path ([Environment]::GetFolderPath('Startup')) $stName
+            if (Test-Path -LiteralPath $sp) {
+                Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }
 
 function Test-AutoStartEnabled {
-    if (Test-Path $StartupLnk) { return $true }
+    $sDir = [Environment]::GetFolderPath('Startup')
+    if ((Test-Path -LiteralPath (Join-Path $sDir 'Work Tracker.lnk')) -or (Test-Path -LiteralPath (Join-Path $sDir 'Work Tracker v2.lnk'))) {
+        return $true
+    }
     try {
         $legacy = Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
         if ($null -ne $legacy) {
@@ -160,7 +186,7 @@ function Test-AutoStartEnabled {
     return $false
 }
 
-# Single-instance check: if tray is already running, just open the window and exit
+# Single-instance check: if tray is already running, ensure server is up, open window, and exit
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\WorkTrackerV2DesktopTray', [ref]$createdNew)
 if (-not $createdNew) {
@@ -177,9 +203,11 @@ $script:IsStopping = $false
 function Start-LocalServer {
     $port = Get-AppPort
     if (Test-ServerHealth -Port $port) { return $true }
-    if (-not (Test-Path $NodeExe)) {
+    $resolvedNode = Find-NodeExe
+    $expressPkg = Join-Path (Join-Path (Join-Path $AppRoot 'node_modules') 'express') 'package.json'
+    if ((-not $resolvedNode) -or (-not (Test-Path -LiteralPath $expressPkg))) {
         [System.Windows.Forms.MessageBox]::Show(
-            'Portable Node.js is missing. Please run Start-WorkTracker.bat or windows\Setup-WorkTracker.bat first.',
+            'Node.js runtime or dependencies are missing. Please double-click Start-WorkTracker.bat or windows\Setup-WorkTracker.bat once to finish setup.',
             'Work Tracker',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
@@ -187,20 +215,30 @@ function Start-LocalServer {
         return $false
     }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $NodeExe
+    $psi.FileName = $resolvedNode
     $psi.Arguments = "`"$ServerJs`""
     $psi.WorkingDirectory = $AppRoot
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
     $psi.CreateNoWindow = $true
     $psi.UseShellExecute = $false
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables['PORT'] = [string]$port
     $psi.EnvironmentVariables['WT_DATA_DIR'] = $DataDir
     $psi.EnvironmentVariables['WT_MIGRATE_LEGACY'] = if ($DataDir -ne $AppRoot) { '1' } else { '0' }
     $script:ServerProc = [System.Diagnostics.Process]::Start($psi)
 
-    for ($i = 0; $i -lt 30; $i++) {
+    for ($i = 0; $i -lt 35; $i++) {
         Start-Sleep -Milliseconds 250
         if (Test-ServerHealth -Port $port) { return $true }
+        if ($script:ServerProc -and $script:ServerProc.HasExited) { break }
     }
+
+    try {
+        if ($script:ServerProc -and $script:ServerProc.HasExited) {
+            $errText = $script:ServerProc.StandardError.ReadToEnd()
+            if ($errText) { Set-Content -LiteralPath $ErrLogFile -Value $errText -Encoding UTF8 }
+        }
+    } catch {}
     return $false
 }
 
@@ -213,8 +251,11 @@ function Stop-LocalServer {
     }
     $script:ServerProc = $null
     try {
+        $localNode1 = Join-Path (Join-Path $AppRoot 'node') 'node.exe'
+        $localNode2 = Join-Path (Join-Path (Join-Path $AppRoot 'runtime') 'node') 'node.exe'
         $orphans = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ExecutablePath -and ($_.ExecutablePath -ieq $NodeExe)
+            ($_.ExecutablePath -and (($_.ExecutablePath -ieq $localNode1) -or ($_.ExecutablePath -ieq $localNode2))) -or
+            ($_.Name -ieq 'node.exe' -and $_.CommandLine -and ($_.CommandLine.IndexOf($AppRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0))
         }
         foreach ($op in $orphans) {
             Stop-Process -Id $op.ProcessId -Force -ErrorAction SilentlyContinue
@@ -341,7 +382,6 @@ $trayIcon.Add_MouseClick({
     }
 })
 
-# Background watchdog: silently revive local Node server if it ever exits unexpectedly
 $watchdogTimer = New-Object System.Windows.Forms.Timer
 $watchdogTimer.Interval = 15000
 $watchdogTimer.Add_Tick({
@@ -361,8 +401,15 @@ try {
     })
 } catch {}
 
-if (-not $Silent -and $started) {
-    Open-AppWindow -Url "http://127.0.0.1:$port"
+if (-not $Silent) {
+    if ($started) {
+        Open-AppWindow -Url "http://127.0.0.1:$port"
+    } else {
+        $detail = if (Test-Path -LiteralPath $ErrLogFile) { (Get-Content -LiteralPath $ErrLogFile -Raw -ErrorAction SilentlyContinue) } else { '' }
+        $msg = "Work Tracker server could not start on port $port."
+        if ($detail) { $msg = $msg + "`r`n`r`n" + $detail.Trim() }
+        [System.Windows.Forms.MessageBox]::Show($msg, 'Work Tracker Startup Error', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    }
 } elseif ($Silent) {
     $trayIcon.ShowBalloonTip(2000, 'Work Tracker', 'Running quietly in the system tray.', [System.Windows.Forms.ToolTipIcon]::Info)
 }

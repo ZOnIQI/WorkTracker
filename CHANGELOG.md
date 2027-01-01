@@ -2,6 +2,11 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.4] - 2026-12-28
+
+### Fixed
+- **Windows 11 24H2 Instant Tray Launch (`TcpClient` Health Check & Explicit Window Visibility)**: Replaced `Invoke-RestMethod` health polling in `windows/tray.ps1` (which could fail silently when the legacy IE parsing engine is absent on Windows 11 24H2, preventing `Open-AppWindow` from firing) with a pure `.NET` `TcpClient` socket check, added `-WindowStyle Normal` when launching Edge/Chrome `--app` windows from a hidden tray host, and added multi-path Node detection (`node\node.exe`, `runtime\node\node.exe`, or system `node.exe`).
+
 ## [2.7.3] - 2026-12-28
 
 ### Fixed & Improved

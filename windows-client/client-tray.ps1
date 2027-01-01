@@ -118,7 +118,7 @@ function Open-ServerWindow {
             '--no-first-run',
             '--no-default-browser-check'
         )
-        Start-Process -FilePath $browser -ArgumentList $argList
+        Start-Process -FilePath $browser -WindowStyle Normal -ArgumentList $argList
     } else {
         Start-Process $Url
     }

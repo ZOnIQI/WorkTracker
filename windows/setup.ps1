@@ -86,7 +86,8 @@ if ($DataDir -ne $AppRoot) {
 # 1. Download portable Node.js LTS if missing
 if (-not (Test-Path $NodeExe)) {
     Write-Host '[1/4] Fetching latest Node.js LTS release info...' -ForegroundColor Yellow
-    $releases = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 30
+    $relRaw = (Invoke-WebRequest -Uri 'https://nodejs.org/dist/index.json' -UseBasicParsing -TimeoutSec 30).Content
+    $releases = $relRaw | ConvertFrom-Json
     $lts = $releases | Where-Object { $_.lts -and ($_.files -contains 'win-x64-zip') } | Select-Object -First 1
     if (-not $lts) {
         throw 'Could not locate a Windows x64 Node.js LTS zip release.'
