@@ -2,6 +2,11 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.3] - 2026-12-28
+
+### Fixed & Improved
+- **Self-Elevating Start Menu Cleaner & Repair Tool (`Fix-WorkTracker-Shortcut.bat`)**: Added a 1-click repair utility (and built-in `setup.ps1` handling) that removes stubborn Admin/ACL-locked or All-Users (`%ProgramData%`) Start Menu shortcuts from older versions via UAC elevation (`takeown` + universal SID `icacls`), prevents setup from aborting if an antivirus shield holds a lock on a legacy `.lnk`, and configures silent Windows Startup auto-launch automatically.
+
 ## [2.7.2] - 2026-12-26
 
 ### Added

@@ -100,20 +100,26 @@ try {
     if ($procs) { Start-Sleep -Milliseconds 400 }
 } catch {}
 
-# Create VBS-free Start Menu shortcut
+# Create VBS-free Start Menu shortcut (with fallback if legacy .lnk is locked)
 $StartMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-$ShortcutPath = Join-Path $StartMenuDir 'Work Tracker.lnk'
 $WshShell = New-Object -ComObject WScript.Shell
-$Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-$Shortcut.TargetPath = $PsExe
-$Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`""
-$Shortcut.WorkingDirectory = $ClientDir
-$Shortcut.WindowStyle = 7
-$Shortcut.Description = 'Work Tracker v2 (Server Tray Client)'
-if (Test-Path $IconPath) {
-    $Shortcut.IconLocation = "$IconPath,0"
+$ShortcutPath = Join-Path $StartMenuDir 'Work Tracker.lnk'
+foreach ($cName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+    $cp = Join-Path $StartMenuDir $cName
+    try {
+        & attrib.exe -R -S -H "$cp" 2>$null | Out-Null
+        $Shortcut = $WshShell.CreateShortcut($cp)
+        $Shortcut.TargetPath = $PsExe
+        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`""
+        $Shortcut.WorkingDirectory = $ClientDir
+        $Shortcut.WindowStyle = 7
+        $Shortcut.Description = 'Work Tracker v2 (Server Tray Client)'
+        if (Test-Path $IconPath) { $Shortcut.IconLocation = "$IconPath,0" }
+        $Shortcut.Save()
+        $ShortcutPath = $cp
+        break
+    } catch {}
 }
-$Shortcut.Save()
 
 # Migrate legacy Registry Run autorun if present
 try {

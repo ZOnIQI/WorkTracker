@@ -129,13 +129,16 @@ if (-not (Test-Path $ExpressPkg)) {
 }
 
 # 3. Create default config.json in DataDir if missing
+$IsFirstConfig = $false
 if (-not (Test-Path $ConfigFile)) {
+    $IsFirstConfig = $true
     $defaultCfg = @{
         port = 1234
         host = '127.0.0.1'
         lanAccess = $false
         backupDir = ''
         backupPassword = ''
+        autoStartConfigured = $true
     } | ConvertTo-Json -Depth 4
     Set-Content -Path $ConfigFile -Value $defaultCfg -Encoding UTF8
     Write-Host "[3/4] Created default config.json in $DataDir." -ForegroundColor Green
@@ -143,42 +146,99 @@ if (-not (Test-Path $ConfigFile)) {
     Write-Host "[3/4] Existing database & config preserved in $DataDir." -ForegroundColor Green
 }
 
-# 4. Create/update VBS-free Start Menu shortcut & migrate any legacy Startup shortcut
-Write-Host '[4/4] Configuring Start Menu shortcut...' -ForegroundColor Yellow
+# 4. Create/update VBS-free Start Menu shortcut & Auto-Start (resilient against locked legacy shortcuts)
+Write-Host '[4/4] Configuring Start Menu & Auto-Start shortcuts...' -ForegroundColor Yellow
+try { Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction SilentlyContinue } catch {}
+
 $StartMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-$ShortcutPath = Join-Path $StartMenuDir 'Work Tracker.lnk'
-$WshShell = New-Object -ComObject WScript.Shell
-$Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-$Shortcut.TargetPath = $PsExe
-$Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`""
-$Shortcut.WorkingDirectory = $AppRoot
-$Shortcut.WindowStyle = 7
-$Shortcut.Description = 'Work Tracker v2 (System Tray & App Window)'
-if (Test-Path $IconPath) {
-    $Shortcut.IconLocation = "$IconPath,0"
+$CommonStartDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
+$FixScript = Join-Path $WinDir 'fix-shortcuts.ps1'
+
+# Clean up any old Start Menu shortcuts first (auto-elevate via fix-shortcuts.ps1 if locked by Admin/ProgramData)
+$needsAdminClean = New-Object System.Collections.Generic.List[string]
+foreach ($sDir in @($StartMenuDir, $CommonStartDir)) {
+    if ($sDir -and (Test-Path -LiteralPath $sDir)) {
+        $oldLnks = Get-ChildItem -LiteralPath $sDir -Filter '*.lnk' -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'Work Tracker*.lnk' -or $_.Name -like 'WorkTracker*.lnk' }
+        foreach ($ol in $oldLnks) {
+            & attrib.exe -R -S -H "$($ol.FullName)" 2>$null | Out-Null
+            & cmd.exe /c "del /f /q `"$($ol.FullName)`"" 2>$null | Out-Null
+            if (Test-Path -LiteralPath $ol.FullName) {
+                $needsAdminClean.Add($ol.FullName)
+            }
+        }
+    }
 }
-$Shortcut.Save()
+
+if (($needsAdminClean.Count -gt 0) -and (Test-Path -LiteralPath $FixScript)) {
+    $tmpList = Join-Path $env:TEMP ("wt_setup_lnks_" + [Guid]::NewGuid().ToString('N') + '.txt')
+    Set-Content -LiteralPath $tmpList -Value ($needsAdminClean -join "`r`n") -Encoding UTF8
+    try {
+        $elevArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$FixScript`"", '-ElevatedCleanupList', "`"$tmpList`"")
+        Start-Process -FilePath $PsExe -Verb RunAs -Wait -ArgumentList $elevArgs
+    } catch {}
+    Remove-Item -LiteralPath $tmpList -Force -ErrorAction SilentlyContinue
+}
+
+$WshShell = New-Object -ComObject WScript.Shell
+$SavedStartLnk = $null
+foreach ($candName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+    $candPath = Join-Path $StartMenuDir $candName
+    try {
+        $Shortcut = $WshShell.CreateShortcut($candPath)
+        $Shortcut.TargetPath = $PsExe
+        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`""
+        $Shortcut.WorkingDirectory = $AppRoot
+        $Shortcut.WindowStyle = 7
+        $Shortcut.Description = 'Work Tracker v2 (System Tray & App Window)'
+        if (Test-Path $IconPath) { $Shortcut.IconLocation = "$IconPath,0" }
+        $Shortcut.Save()
+        $SavedStartLnk = $candPath
+        break
+    } catch {}
+}
 
 try {
     $OldRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $OldRunProp = Get-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue
-    $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
-    if ($null -ne $OldRunProp -or (Test-Path $StartupLnk)) {
-        if ($null -ne $OldRunProp) {
-            Remove-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue
+    $StartupDir = [Environment]::GetFolderPath('Startup')
+    $StartupLnk = Join-Path $StartupDir 'Work Tracker.lnk'
+    $ShouldEnableStartup = $IsFirstConfig -or ($null -ne $OldRunProp) -or (Test-Path -LiteralPath $StartupLnk)
+    if (-not $ShouldEnableStartup -and (Test-Path -LiteralPath $ConfigFile)) {
+        try {
+            $parsedCfg = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -eq $parsedCfg.autoStartConfigured) {
+                $ShouldEnableStartup = $true
+                $parsedCfg | Add-Member -NotePropertyName 'autoStartConfigured' -NotePropertyValue $true -Force
+                Set-Content -LiteralPath $ConfigFile -Value ($parsedCfg | ConvertTo-Json -Depth 4) -Encoding UTF8
+            }
+        } catch {}
+    }
+    if ($null -ne $OldRunProp) {
+        Remove-ItemProperty -Path $OldRunPath -Name 'WorkTrackerV2' -ErrorAction SilentlyContinue
+    }
+    if ($ShouldEnableStartup) {
+        foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+            try {
+                $StCut = $WshShell.CreateShortcut((Join-Path $StartupDir $stName))
+                $StCut.TargetPath = $PsExe
+                $StCut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+                $StCut.WorkingDirectory = $AppRoot
+                $StCut.WindowStyle = 7
+                $StCut.Description = 'Work Tracker v2 (Silent Tray Auto-Start)'
+                if (Test-Path $IconPath) { $StCut.IconLocation = "$IconPath,0" }
+                $StCut.Save()
+                break
+            } catch {}
         }
-        $StCut = $WshShell.CreateShortcut($StartupLnk)
-        $StCut.TargetPath = $PsExe
-        $StCut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
-        $StCut.WorkingDirectory = $AppRoot
-        $StCut.WindowStyle = 7
-        $StCut.Description = 'Work Tracker v2 (Silent Tray Auto-Start)'
-        if (Test-Path $IconPath) { $StCut.IconLocation = "$IconPath,0" }
-        $StCut.Save()
     }
 } catch {}
 
-Write-Host "      [OK] Shortcut ready: $ShortcutPath" -ForegroundColor Green
+if ($SavedStartLnk) {
+    Write-Host "      [OK] Start Menu & Auto-Start ready: $SavedStartLnk" -ForegroundColor Green
+} else {
+    Write-Host '      [WARN] Could not write Start Menu shortcut (check Antivirus Safe Files); app will still launch.' -ForegroundColor Yellow
+}
 Write-Host ''
 Write-Host 'Setup complete! Launching Work Tracker...' -ForegroundColor Cyan
 $launchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$TrayPs1`"")
