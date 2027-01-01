@@ -2,6 +2,12 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.5] - 2026-12-28
+
+### Improved (Windows Server Thin Client)
+- **Default Windows Startup Registration & Repair (`WorkTracker-ServerClient`)**: `Setup-ServerClient.bat` now includes a checked-by-default **Start automatically with Windows (Silent System Tray)** option creating a clean Startup-folder `.lnk` shortcut (visible by name and icon in Windows Task Manager / Startup managers instead of `wscript.exe`), alongside `Fix-ServerClient-Shortcut.bat` for 1-click Startup & Start Menu registration without re-entering your server URL.
+- **Protected `%APPDATA%\WorkTrackerClient` Config & Reachability Check**: Automatically migrates and stores `config.json` and the isolated app-window profile in `%APPDATA%\WorkTrackerClient` (safe across client folder updates/deletions), plus adds **Check Server Connection** and **Open Client Config Folder** to the tray menu.
+
 ## [2.7.4] - 2026-12-28
 
 ### Fixed

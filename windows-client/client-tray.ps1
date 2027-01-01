@@ -7,20 +7,32 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $ClientDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ConfigFile = Join-Path $ClientDir 'config.json'
+$PortableFlag = Join-Path $ClientDir 'portable.mode'
+$DataDir = if ((Test-Path $PortableFlag) -or (-not $env:APPDATA)) { $ClientDir } else { Join-Path $env:APPDATA 'WorkTrackerClient' }
+if (-not (Test-Path $DataDir)) {
+    New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+}
+$ConfigFile = Join-Path $DataDir 'config.json'
+$LegacyConfig = Join-Path $ClientDir 'config.json'
+if (($DataDir -ne $ClientDir) -and (-not (Test-Path -LiteralPath $ConfigFile)) -and (Test-Path -LiteralPath $LegacyConfig)) {
+    Copy-Item -LiteralPath $LegacyConfig -Destination $ConfigFile -Force -ErrorAction SilentlyContinue
+}
 $IconPath = Join-Path $ClientDir 'worktracker.ico'
-$ProfileDir = Join-Path $ClientDir 'profile'
+$ProfileDir = Join-Path $DataDir 'browser-profile'
+$LegacyProfileDir = Join-Path $ClientDir 'profile'
+if ((-not (Test-Path -LiteralPath $ProfileDir)) -and (Test-Path -LiteralPath $LegacyProfileDir)) {
+    $ProfileDir = $LegacyProfileDir
+}
 $TrayPs1 = Join-Path $ClientDir 'client-tray.ps1'
 $PsExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 if (-not (Test-Path $PsExe)) { $PsExe = 'powershell.exe' }
-$StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Work Tracker.lnk'
 $LegacyRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $LegacyRunName = 'WorkTrackerV2Client'
 
 function Get-ServerUrl {
-    if (Test-Path $ConfigFile) {
+    if (Test-Path -LiteralPath $ConfigFile) {
         try {
-            $raw = Get-Content -Path $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $raw = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($raw.serverUrl) { return ([string]$raw.serverUrl).Trim().TrimEnd('/') }
         } catch {}
     }
@@ -33,9 +45,30 @@ function Save-ServerUrl {
     if ($clean -and ($clean -notmatch '^https?://')) {
         $clean = 'http://' + $clean
     }
-    $json = @{ serverUrl = $clean } | ConvertTo-Json -Depth 3
-    Set-Content -Path $ConfigFile -Value $json -Encoding UTF8
+    $json = @{
+        serverUrl = $clean
+        autoStartConfigured = $true
+    } | ConvertTo-Json -Depth 3
+    Set-Content -LiteralPath $ConfigFile -Value $json -Encoding UTF8
     return $clean
+}
+
+function Test-ServerReachable {
+    param([string]$Url)
+    if (-not $Url) { return $false }
+    try {
+        $u = [Uri]$Url
+        $port = if ($u.Port -gt 0) { $u.Port } elseif ($u.Scheme -eq 'https') { 443 } else { 80 }
+        $tc = New-Object System.Net.Sockets.TcpClient
+        $iar = $tc.BeginConnect($u.Host, $port, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(1200) -and $tc.Connected) {
+            $tc.EndConnect($iar)
+            $tc.Close()
+            return $true
+        }
+        $tc.Close()
+    } catch {}
+    return $false
 }
 
 function Show-UrlPrompt {
@@ -98,7 +131,7 @@ function Find-AppBrowser {
         (Join-Path $env:LOCALAPPDATA 'BraveSoftware\Brave-Browser\Application\brave.exe')
     )
     foreach ($p in $candidates) {
-        if ($p -and (Test-Path $p)) { return $p }
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
     }
     return $null
 }
@@ -108,7 +141,7 @@ function Open-ServerWindow {
     if (-not $Url) { return }
     $browser = Find-AppBrowser
     if ($browser) {
-        if (-not (Test-Path $ProfileDir)) {
+        if (-not (Test-Path -LiteralPath $ProfileDir)) {
             New-Item -ItemType Directory -Path $ProfileDir -Force | Out-Null
         }
         $argList = @(
@@ -131,27 +164,37 @@ function Set-AutoStartEnabled {
             Remove-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
         }
     } catch {}
+    $sDir = [Environment]::GetFolderPath('Startup')
     if ($Enable) {
         $WshShell = New-Object -ComObject WScript.Shell
-        $Shortcut = $WshShell.CreateShortcut($StartupLnk)
-        $Shortcut.TargetPath = $PsExe
-        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
-        $Shortcut.WorkingDirectory = $ClientDir
-        $Shortcut.WindowStyle = 7
-        $Shortcut.Description = 'Work Tracker v2 (Server Tray Client Auto-Start)'
-        if (Test-Path $IconPath) {
-            $Shortcut.IconLocation = "$IconPath,0"
+        foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+            try {
+                $Shortcut = $WshShell.CreateShortcut((Join-Path $sDir $stName))
+                $Shortcut.TargetPath = $PsExe
+                $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$TrayPs1`" -Silent"
+                $Shortcut.WorkingDirectory = $ClientDir
+                $Shortcut.WindowStyle = 7
+                $Shortcut.Description = 'Work Tracker v2 (Server Tray Client Auto-Start)'
+                if (Test-Path $IconPath) { $Shortcut.IconLocation = "$IconPath,0" }
+                $Shortcut.Save()
+                break
+            } catch {}
         }
-        $Shortcut.Save()
     } else {
-        if (Test-Path $StartupLnk) {
-            Remove-Item -LiteralPath $StartupLnk -Force -ErrorAction SilentlyContinue
+        foreach ($stName in @('Work Tracker.lnk', 'Work Tracker v2.lnk')) {
+            $sp = Join-Path $sDir $stName
+            if (Test-Path -LiteralPath $sp) {
+                Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }
 
 function Test-AutoStartEnabled {
-    if (Test-Path $StartupLnk) { return $true }
+    $sDir = [Environment]::GetFolderPath('Startup')
+    if ((Test-Path -LiteralPath (Join-Path $sDir 'Work Tracker.lnk')) -or (Test-Path -LiteralPath (Join-Path $sDir 'Work Tracker v2.lnk'))) {
+        return $true
+    }
     try {
         $legacy = Get-ItemProperty -Path $LegacyRunPath -Name $LegacyRunName -ErrorAction SilentlyContinue
         if ($null -ne $legacy) {
@@ -195,13 +238,28 @@ $miOpen = New-Object System.Windows.Forms.ToolStripMenuItem('Open Work Tracker')
 $miOpen.Font = New-Object System.Drawing.Font($miOpen.Font, [System.Drawing.FontStyle]::Bold)
 $miOpen.Add_Click({
     $u = Get-ServerUrl
-    if ($u) { Open-ServerWindow -Url $u }
+    if ($u) {
+        if (-not (Test-ServerReachable -Url $u)) {
+            $trayIcon.ShowBalloonTip(3000, 'Work Tracker', "Server $u is unreachable right now. Check server or URL.", [System.Windows.Forms.ToolTipIcon]::Warning)
+        }
+        Open-ServerWindow -Url $u
+    }
 })
 
 $miBrowser = New-Object System.Windows.Forms.ToolStripMenuItem('Open in Default Browser')
 $miBrowser.Add_Click({
     $u = Get-ServerUrl
     if ($u) { Start-Process $u }
+})
+
+$miCheck = New-Object System.Windows.Forms.ToolStripMenuItem('Check Server Connection')
+$miCheck.Add_Click({
+    $u = Get-ServerUrl
+    if (Test-ServerReachable -Url $u) {
+        $trayIcon.ShowBalloonTip(2500, 'Work Tracker', "Connected: $u is online.", [System.Windows.Forms.ToolTipIcon]::Info)
+    } else {
+        $trayIcon.ShowBalloonTip(3500, 'Work Tracker', "Cannot reach $u. Verify LAN/Tailscale or server status.", [System.Windows.Forms.ToolTipIcon]::Warning)
+    }
 })
 
 $miChange = New-Object System.Windows.Forms.ToolStripMenuItem('Change Server URL...')
@@ -221,6 +279,12 @@ $miAutoStart.Add_Click({
     Set-AutoStartEnabled -Enable $miAutoStart.Checked
 })
 
+$miConfigFolder = New-Object System.Windows.Forms.ToolStripMenuItem('Open Client Config Folder')
+$miConfigFolder.Add_Click({
+    if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
+    Start-Process 'explorer.exe' -ArgumentList "`"$DataDir`""
+})
+
 $miQuit = New-Object System.Windows.Forms.ToolStripMenuItem('Quit Tray Icon')
 $miQuit.Add_Click({
     $trayIcon.Visible = $false
@@ -231,8 +295,10 @@ $miQuit.Add_Click({
 $menu.Items.Add($miOpen) | Out-Null
 $menu.Items.Add($miBrowser) | Out-Null
 $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+$menu.Items.Add($miCheck) | Out-Null
 $menu.Items.Add($miChange) | Out-Null
 $menu.Items.Add($miAutoStart) | Out-Null
+$menu.Items.Add($miConfigFolder) | Out-Null
 $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 $menu.Items.Add($miQuit) | Out-Null
 
@@ -245,6 +311,12 @@ $trayIcon.Add_MouseClick({
         if ($u) { Open-ServerWindow -Url $u }
     }
 })
+
+try {
+    [Microsoft.Win32.SystemEvents]::add_SessionEnding({
+        if ($trayIcon) { $trayIcon.Visible = $false }
+    })
+} catch {}
 
 if (-not $Silent) {
     Open-ServerWindow -Url $serverUrl
