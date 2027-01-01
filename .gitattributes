@@ -1,0 +1,15 @@
+* text=auto
+
+# Enforce LF for cross-platform source, web, config, and docs
+*.js text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Enforce CRLF for Windows batch and PowerShell scripts
+*.bat text eol=crlf
+*.ps1 text eol=crlf

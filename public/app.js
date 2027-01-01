@@ -758,12 +758,15 @@ function checkTaskLimitBanner(active, liveElapsedMs) {
   }
 
   let priorTaskMs = 0;
-  (lastData?.logs || []).forEach(l => {
-    if (l.taskName === active.taskName) priorTaskMs += l.duration || 0;
-  });
-  (lastData?.parked || []).forEach(p => {
-    if (p.taskName === active.taskName && p.id !== active.id) priorTaskMs += p.elapsedMs || 0;
-  });
+  const activeChainId = Number(active.chainId) || 0;
+  if (activeChainId > 0) {
+    (lastData?.logs || []).forEach(l => {
+      if (Number(l.chainId) === activeChainId) priorTaskMs += l.duration || 0;
+    });
+    (lastData?.parked || []).forEach(p => {
+      if (Number(p.chainId) === activeChainId && p.id !== active.id) priorTaskMs += p.elapsedMs || 0;
+    });
+  }
   const totalTaskElapsedMs = priorTaskMs + liveElapsedMs;
   const limitMs = limitMins * 60000;
   const warnMs = Math.max(0, (limitMins - 10) * 60000);
@@ -1042,7 +1045,7 @@ function renderParkedTasks(parkedList, hasActive) {
   container.style.display = 'flex';
   const now = Date.now();
   const repWord = (lastData?.settings?.reportingLabel && String(lastData.settings.reportingLabel).trim()) || 'Reported';
-  const sig = `${Boolean(hasActive)}|${isPrivacyMode}|${repWord}|${(lastData?.logs || []).length}|` + list.map(p => `${p.id}:${p.taskName}:${p.elapsedMs}:${p.deadlineAt}`).join('||');
+  const sig = `${Boolean(hasActive)}|${isPrivacyMode}|${repWord}|${(lastData?.logs || []).length}|` + list.map(p => `${p.id}:${p.chainId || 0}:${p.taskName}:${p.elapsedMs}:${p.deadlineAt}:${getTaskPriorReportedMs(p)}`).join('||');
   if (container.dataset.sig !== sig) {
     container.dataset.sig = sig;
     const resumeLabel = hasActive ? '⇄ Swap' : '▶ Resume';
@@ -1057,7 +1060,7 @@ function renderParkedTasks(parkedList, hasActive) {
         const dlHtml = dl
           ? `<div class="parked-deadline-line${dlCls}" data-parked-dl="${p.id}">${escapeHtml(dl.text)}</div>`
           : '';
-        const priorRepMs = getTaskPriorReportedMs(p.taskName);
+        const priorRepMs = getTaskPriorReportedMs(p);
         const priorHtml = priorRepMs > 0
           ? `<div class="parked-prior-sub">✓ ${escapeHtml(repWord)} so far: ${formatTextDuration(priorRepMs)}</div>`
           : '';
@@ -5393,10 +5396,12 @@ function printTimesheetPdf() {
 
 
 // === Work Tracker v2.7: Multi-Day Task Progress & Daily Checkpoint Reporting ===
-function getTaskPriorReportedMs(taskName) {
-  if (!taskName || !lastData?.logs) return 0;
+function getTaskPriorReportedMs(target) {
+  if (!target || typeof target !== 'object' || !lastData?.logs) return 0;
+  const cid = Number(target.chainId) || 0;
+  if (cid <= 0) return 0;
   return lastData.logs
-    .filter(l => l.reported && l.taskName === taskName)
+    .filter(l => l.reported && Number(l.chainId) === cid)
     .reduce((sum, l) => sum + (Number(l.duration) || 0), 0);
 }
 
@@ -5407,7 +5412,7 @@ function updateActivePriorReportedBadge(active) {
     el.style.display = 'none';
     return;
   }
-  const priorMs = getTaskPriorReportedMs(active.taskName);
+  const priorMs = getTaskPriorReportedMs(active);
   if (priorMs <= 0) {
     el.style.display = 'none';
     return;

@@ -2,6 +2,11 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.6] - 2026-12-29
+
+### Fixed
+- **Per-Instance Multi-Day Task Tracking (`chainId`)**: Fixed `Billed so far` / `Reported so far` on **On Hold** cards and cumulative `limitMins` caps summing older historical sessions from previous weeks/months that happened to share the same `Project: Task` name. Each multi-day task instance now carries its own unique `chainId` across `Hold`, `Resume`, `Continue`, and `Report So Far & Hold`.
+
 ## [2.7.5] - 2026-12-28
 
 ### Improved (Windows Server Thin Client)

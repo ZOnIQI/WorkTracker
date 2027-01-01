@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.7.5';
+const APP_VERSION = '2.7.6';
 const PORTABLE_FLAG_FILE = path.join(__dirname, 'portable.mode');
 const IS_PORTABLE_MODE = fs.existsSync(PORTABLE_FLAG_FILE);
 const IS_WINDOWS_APPDATA_DEFAULT =
@@ -386,6 +386,11 @@ function normalizeState(parsed) {
     } else {
       delete log.limitMins;
     }
+    if (typeof log.chainId === 'number' && Number.isSafeInteger(log.chainId) && log.chainId > 0) {
+      log.chainId = log.chainId;
+    } else {
+      delete log.chainId;
+    }
     if (typeof log.duration !== 'number' || isNaN(log.duration)) {
       log.duration = Math.max(0, (log.endTime || 0) - (log.startTime || 0));
     }
@@ -394,8 +399,11 @@ function normalizeState(parsed) {
   const rawParked = Array.isArray(parsed?.parked) ? parsed.parked : [];
   const parked = rawParked
     .filter(p => p && typeof p === 'object')
-    .map(p => ({
-      id: Number.isSafeInteger(p.id) ? p.id : Date.now() + Math.floor(Math.random() * 1000),
+    .map(p => {
+      const resolvedId = Number.isSafeInteger(p.id) ? p.id : Date.now() + Math.floor(Math.random() * 1000);
+      return {
+      id: resolvedId,
+      chainId: (typeof p.chainId === 'number' && Number.isSafeInteger(p.chainId) && p.chainId > 0) ? p.chainId : resolvedId,
       workspace: typeof p.workspace === 'string' && p.workspace.trim() ? p.workspace.trim() : 'default',
       taskName: typeof p.taskName === 'string' && p.taskName.trim() ? p.taskName.trim() : 'Task',
       originalStartTime: Number(p.originalStartTime) || Number(p.parkedAt) || Date.now(),
@@ -406,7 +414,8 @@ function normalizeState(parsed) {
       deadlineAt: typeof p.deadlineAt === 'number' && Number.isFinite(p.deadlineAt) && p.deadlineAt > 0 ? Math.floor(p.deadlineAt) : 0,
       rate: typeof p.rate === 'number' && !isNaN(p.rate) && p.rate >= 0 ? p.rate : 0,
       fxRate: Number(p.fxRate) > 0 ? Number(p.fxRate) : undefined
-    }));
+      };
+    });
 
   const rawQueue = Array.isArray(parsed?.queue) ? parsed.queue : [];
   const queue = rawQueue
@@ -419,8 +428,15 @@ function normalizeState(parsed) {
       deadlineMins: typeof q.deadlineMins === 'number' && q.deadlineMins > 0 ? Math.floor(q.deadlineMins) : 0
     }));
 
+  let normActive = parsed?.active || null;
+  if (normActive && typeof normActive === 'object') {
+    if (!(typeof normActive.chainId === 'number' && Number.isSafeInteger(normActive.chainId) && normActive.chainId > 0)) {
+      normActive.chainId = Number.isSafeInteger(normActive.id) && normActive.id > 0 ? normActive.id : Date.now();
+    }
+  }
+
   return {
-    active: parsed?.active || null,
+    active: normActive,
     parked,
     queue,
     logs,
@@ -731,8 +747,10 @@ function parkActiveSession(data, now, notesOverride, taskNameOverride) {
     ? taskNameOverride.trim()
     : data.active.taskName;
   const notes = notesOverride !== undefined ? String(notesOverride) : (data.active.notes || '');
+  const resolvedId = data.active.id || now;
   const parkedEntry = {
-    id: data.active.id || now,
+    id: resolvedId,
+    chainId: (Number.isSafeInteger(data.active.chainId) && data.active.chainId > 0) ? data.active.chainId : resolvedId,
     workspace: data.active.workspace || data.settings?.activeWorkspace || 'default',
     taskName,
     originalStartTime: data.active.originalStartTime || data.active.startTime || now,
@@ -762,9 +780,13 @@ function finalizeActiveSession(data, endTime, notesOverride) {
   const workspace = data.active.workspace || data.settings?.activeWorkspace || 'default';
   const deadlineAt = Number(data.active.deadlineAt) > 0 ? Math.floor(Number(data.active.deadlineAt)) : 0;
   const limitMins = Number(data.active.limitMins) > 0 ? Math.floor(Number(data.active.limitMins)) : 0;
+  const chainId = (Number.isSafeInteger(data.active.chainId) && data.active.chainId > 0)
+    ? data.active.chainId
+    : (Number.isSafeInteger(data.active.id) && data.active.id > 0 ? data.active.id : 0);
   const extraMeta = {
     ...(deadlineAt > 0 ? { deadlineAt } : {}),
-    ...(limitMins > 0 ? { limitMins } : {})
+    ...(limitMins > 0 ? { limitMins } : {}),
+    ...(chainId > 0 ? { chainId } : {})
   };
   const baseId = data.active.id || endTime;
 
@@ -944,7 +966,8 @@ app.post('/api/toggle', (req, res) => {
       deadlineAt: 0,
       rate: fallbackRate,
       fxRate: getEffectiveSnapshotFx(data),
-      id: now
+      id: now,
+      chainId: now
     };
     saveData(data);
     return res.json(data);
@@ -1125,14 +1148,19 @@ app.post('/api/start', (req, res) => {
     else finalizeActiveSession(data, now);
   }
 
-  // If this exact task is already On Hold in the current workspace, resume it seamlessly
-  const existingParkedIdx = (data.parked || []).findIndex(
-    p => p.taskName === cleanName && (p.workspace || 'default') === targetWs
-  );
+  // Only auto-resume an On-Hold card if notes aren't explicitly specifying a different Task ID
+  const incomingNoteTrim = typeof notes === 'string' ? notes.trim() : '';
+  const existingParkedIdx = (data.parked || []).findIndex(p => {
+    if (p.taskName !== cleanName || (p.workspace || 'default') !== targetWs) return false;
+    const pNote = (p.notes || '').trim();
+    if (incomingNoteTrim && pNote && incomingNoteTrim !== pNote) return false;
+    return true;
+  });
   if (existingParkedIdx !== -1) {
     const item = data.parked.splice(existingParkedIdx, 1)[0];
     const reqDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && deadlineAt > 0 ? Math.floor(deadlineAt) : 0;
     const reqLimit = typeof limitMins === 'number' && limitMins > 0 ? limitMins : 0;
+    const actId = item.id || (Number.isSafeInteger(clientId) ? clientId : now + 1);
     data.active = {
       workspace: item.workspace || targetWs,
       taskName: item.taskName,
@@ -1147,20 +1175,15 @@ app.post('/api/start', (req, res) => {
       deadlineAt: reqDeadline > 0 ? reqDeadline : (item.deadlineAt || 0),
       rate: typeof rate === 'number' && rate > 0 ? rate : (Number(item.rate) || 0),
       fxRate: Number(item.fxRate) > 0 ? Number(item.fxRate) : getEffectiveSnapshotFx(data),
-      id: item.id || (Number.isSafeInteger(clientId) ? clientId : now + 1)
+      id: actId,
+      chainId: (Number.isSafeInteger(item.chainId) && item.chainId > 0) ? item.chainId : actId
     };
     saveData(data);
     return res.json(data);
   }
 
-  // Otherwise check if an unreported session for this exact task today still has an upcoming deadline
-  let resolvedDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && deadlineAt > 0 ? Math.floor(deadlineAt) : 0;
-  if (!resolvedDeadline) {
-    const recentMatch = data.logs.find(
-      l => !l.reported && l.taskName === cleanName && (l.workspace || 'default') === targetWs && Number(l.deadlineAt) > now
-    );
-    if (recentMatch) resolvedDeadline = Math.floor(Number(recentMatch.deadlineAt));
-  }
+  const resolvedDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && deadlineAt > 0 ? Math.floor(deadlineAt) : 0;
+  const freshId = Number.isSafeInteger(clientId) ? clientId : now + 1;
 
   data.active = {
     workspace: targetWs,
@@ -1175,7 +1198,8 @@ app.post('/api/start', (req, res) => {
     deadlineAt: resolvedDeadline,
     rate: typeof rate === 'number' && rate >= 0 ? rate : 0,
     fxRate: getEffectiveSnapshotFx(data),
-    id: Number.isSafeInteger(clientId) ? clientId : now + 1
+    id: freshId,
+    chainId: freshId
   };
   saveData(data);
   res.json(data);
@@ -1289,7 +1313,8 @@ app.post('/api/queue/:id/start', (req, res) => {
     deadlineAt,
     rate: resolvedRate,
     fxRate: getEffectiveSnapshotFx(data),
-    id: now + 1
+    id: now + 1,
+    chainId: now + 1
   };
   saveData(data);
   res.json(data);
@@ -1308,11 +1333,17 @@ app.post('/api/checkpoint-report', (req, res) => {
   if (source === 'active' && data.active) {
     const cleanTask = (typeof reqTaskName === 'string' && reqTaskName.trim()) ? reqTaskName.trim() : data.active.taskName;
     const cleanNotes = reqNotes !== undefined ? String(reqNotes) : (data.active.notes || '');
+    const newHoldId = now + Math.floor(Math.random() * 900) + 10;
+    const chainId = (Number.isSafeInteger(data.active.chainId) && data.active.chainId > 0)
+      ? data.active.chainId
+      : (Number.isSafeInteger(data.active.id) && data.active.id > 0 ? data.active.id : newHoldId);
     data.active.taskName = cleanTask;
     data.active.notes = cleanNotes;
+    data.active.chainId = chainId;
     const liveMs = getElapsedMs(data.active, now);
     targetMeta = {
-      id: now + Math.floor(Math.random() * 900) + 10,
+      id: newHoldId,
+      chainId,
       workspace: data.active.workspace || activeWs,
       taskName: cleanTask,
       notes: cleanNotes,
@@ -1327,6 +1358,7 @@ app.post('/api/checkpoint-report', (req, res) => {
       data.logs.forEach(l => {
         if (!beforeIds.has(l.id)) {
           l.reported = true;
+          l.chainId = chainId;
           newlyReportedMs += l.duration || 0;
         }
       });
@@ -1342,8 +1374,11 @@ app.post('/api/checkpoint-report', (req, res) => {
     const idx = data.parked.findIndex(p => p.id === pid);
     if (idx === -1) return res.status(404).json({ error: 'On-hold task not found' });
     const item = data.parked.splice(idx, 1)[0];
+    const resolvedId = item.id || (now + 11);
+    const chainId = (Number.isSafeInteger(item.chainId) && item.chainId > 0) ? item.chainId : resolvedId;
     targetMeta = {
-      id: item.id || (now + 11),
+      id: resolvedId,
+      chainId,
       workspace: item.workspace || activeWs,
       taskName: item.taskName,
       notes: item.notes || '',
@@ -1359,6 +1394,7 @@ app.post('/api/checkpoint-report', (req, res) => {
       const beforeIds = new Set(data.logs.map(l => l.id));
       data.active = {
         id: now + Math.floor(Math.random() * 900) + 20,
+        chainId,
         workspace: targetMeta.workspace,
         taskName: targetMeta.taskName,
         startTime: endTs,
@@ -1378,6 +1414,7 @@ app.post('/api/checkpoint-report', (req, res) => {
       data.logs.forEach(l => {
         if (!beforeIds.has(l.id)) {
           l.reported = true;
+          l.chainId = chainId;
           newlyReportedMs += l.duration || 0;
         }
       });
@@ -1389,10 +1426,15 @@ app.post('/api/checkpoint-report', (req, res) => {
       l => !l.reported && l.taskName === cleanTask && (l.workspace || 'default') === activeWs
     );
     const latestRef = matchingUnrep[0] || data.logs.find(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs);
-    const maxDl = Math.max(0, ...data.logs.filter(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs).map(l => Number(l.deadlineAt) || 0));
-    const maxLim = Math.max(0, ...data.logs.filter(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs).map(l => Number(l.limitMins) || 0));
+    const newHoldId = now + Math.floor(Math.random() * 900) + 30;
+    const existingChain = matchingUnrep.find(l => Number.isSafeInteger(l.chainId) && l.chainId > 0)?.chainId;
+    const chainId = existingChain || newHoldId;
+    const dlPool = matchingUnrep.length > 0 ? matchingUnrep : (latestRef && Number(latestRef.deadlineAt) > now ? [latestRef] : []);
+    const maxDl = Math.max(0, ...dlPool.map(l => Number(l.deadlineAt) || 0));
+    const maxLim = Math.max(0, ...matchingUnrep.map(l => Number(l.limitMins) || 0));
     targetMeta = {
-      id: now + Math.floor(Math.random() * 900) + 30,
+      id: newHoldId,
+      chainId,
       workspace: activeWs,
       taskName: cleanTask,
       notes: latestRef?.notes || '',
@@ -1401,13 +1443,18 @@ app.post('/api/checkpoint-report', (req, res) => {
       rate: Math.max(0, Number(latestRef?.rate) || 0),
       fxRate: Number(latestRef?.fxRate) > 0 ? Number(latestRef.fxRate) : getEffectiveSnapshotFx(data)
     };
+    matchingUnrep.forEach(l => {
+      l.reported = true;
+      l.chainId = chainId;
+      newlyReportedMs += l.duration || 0;
+    });
   } else {
     return res.status(400).json({ error: 'Invalid checkpoint target' });
   }
 
-  // Also mark any remaining unreported logs for this exact task in the same workspace as reported
+  // Mark any other unreported logs belonging to THIS exact chainId as reported
   data.logs.forEach(l => {
-    if (!l.reported && l.taskName === targetMeta.taskName && (l.workspace || 'default') === targetMeta.workspace) {
+    if (!l.reported && Number(l.chainId) === targetMeta.chainId) {
       l.reported = true;
       newlyReportedMs += l.duration || 0;
     }
@@ -1427,15 +1474,16 @@ app.post('/api/checkpoint-report', (req, res) => {
       deadlineAt: targetMeta.deadlineAt,
       rate: targetMeta.rate,
       fxRate: targetMeta.fxRate,
-      id: targetMeta.id
+      id: targetMeta.id,
+      chainId: targetMeta.chainId
     };
   } else {
-    // Keep task pinned in On Hold at 00:00:00 if not already active or parked
-    const alreadyActiveSame = data.active && data.active.taskName === targetMeta.taskName && (data.active.workspace || 'default') === targetMeta.workspace;
-    const existingParked = data.parked.find(p => p.taskName === targetMeta.taskName && (p.workspace || 'default') === targetMeta.workspace);
+    const alreadyActiveSame = data.active && Number(data.active.chainId) === targetMeta.chainId;
+    const existingParked = data.parked.find(p => Number(p.chainId) === targetMeta.chainId);
     if (!alreadyActiveSame && !existingParked) {
       data.parked.unshift({
         id: targetMeta.id,
+        chainId: targetMeta.chainId,
         workspace: targetMeta.workspace,
         taskName: targetMeta.taskName,
         originalStartTime: now,
@@ -1497,7 +1545,8 @@ app.post('/api/unpark', (req, res) => {
     deadlineAt: Number(item.deadlineAt) > 0 ? Math.floor(item.deadlineAt) : 0,
     rate: Math.max(0, Number(item.rate) || 0),
     fxRate: Number(item.fxRate) > 0 ? Number(item.fxRate) : getEffectiveSnapshotFx(data),
-    id: item.id || now
+    id: item.id || now,
+    chainId: (Number.isSafeInteger(item.chainId) && item.chainId > 0) ? item.chainId : (item.id || now)
   };
   saveData(data);
   res.json(data);
@@ -1517,6 +1566,7 @@ app.post('/api/parked/:id/complete', (req, res) => {
   const startTs = Math.min(item.originalStartTime || endTs, endTs);
   data.active = {
     id: item.id || endTs,
+    chainId: (Number.isSafeInteger(item.chainId) && item.chainId > 0) ? item.chainId : (item.id || endTs),
     workspace: item.workspace || data.settings?.activeWorkspace || 'default',
     taskName: item.taskName,
     startTime: endTs,
@@ -1580,6 +1630,9 @@ app.post('/api/continue', (req, res) => {
     ? Math.floor(Number(log.deadlineAt))
     : 0;
 
+  const resolvedChainId = (Number.isSafeInteger(log.chainId) && log.chainId > 0) ? log.chainId : log.id;
+  log.chainId = resolvedChainId;
+
   if (canMergeIntoTodayUnrep) {
     data.logs = data.logs.filter(l => l.id !== parsedId);
     data.active = {
@@ -1596,7 +1649,8 @@ app.post('/api/continue', (req, res) => {
       deadlineAt: savedDeadline,
       rate: Number(log.rate) || 0,
       fxRate: Number(log.fxRate) > 0 ? Number(log.fxRate) : getEffectiveSnapshotFx(data),
-      id: log.id
+      id: log.id,
+      chainId: resolvedChainId
     };
   } else {
     data.active = {
@@ -1612,7 +1666,8 @@ app.post('/api/continue', (req, res) => {
       deadlineAt: Number(log.deadlineAt) > now ? Math.floor(Number(log.deadlineAt)) : 0,
       rate: Number(log.rate) || 0,
       fxRate: getEffectiveSnapshotFx(data),
-      id: now + 1
+      id: now + 1,
+      chainId: resolvedChainId
     };
   }
 
@@ -2271,9 +2326,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v51';
+    const CACHE = 'work-tracker-shell-v52';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=51', '/app.js?v=51'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=52', '/app.js?v=52'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {
