@@ -98,6 +98,8 @@ function applyLayoutPreferences(settings) {
   if (optUnrep) optUnrep.textContent = unrepTitle;
   const optRep = document.getElementById('filterOptRep');
   if (optRep) optRep.textContent = repWord;
+  const cpBtnLbl = document.getElementById('checkpointReportBtnLbl');
+  if (cpBtnLbl) cpBtnLbl.textContent = `${repWord === 'Reported' ? 'Report' : `Mark ${repWord}`} So Far & Hold`;
   const settingsModalOpen = Boolean(document.getElementById('settingsModal')?.open);
   if (!settingsModalOpen) {
     if (s.themeBase && THEMES.includes(s.themeBase) && document.body.dataset.theme !== s.themeBase) {
@@ -755,23 +757,33 @@ function checkTaskLimitBanner(active, liveElapsedMs) {
     return;
   }
 
+  let priorTaskMs = 0;
+  (lastData?.logs || []).forEach(l => {
+    if (l.taskName === active.taskName) priorTaskMs += l.duration || 0;
+  });
+  (lastData?.parked || []).forEach(p => {
+    if (p.taskName === active.taskName && p.id !== active.id) priorTaskMs += p.elapsedMs || 0;
+  });
+  const totalTaskElapsedMs = priorTaskMs + liveElapsedMs;
   const limitMs = limitMins * 60000;
-  const warnMs = Math.max(0, (limitMins - 5) * 60000);
+  const warnMs = Math.max(0, (limitMins - 10) * 60000);
   const key = `${active.id}_${limitMins}`;
+  const limitLabel = limitMins >= 60 && limitMins % 60 === 0 ? `${limitMins / 60}h` : `${limitMins}m`;
+  const multiSuffix = priorTaskMs > 0 ? ' (total across days)' : '';
 
-  if (liveElapsedMs >= limitMs) {
+  if (totalTaskElapsedMs >= limitMs) {
     banner.style.display = 'flex';
     banner.classList.add('limit-reached');
-    bannerText.textContent = `🚨 Task time limit (${limitMins}m) reached!`;
+    bannerText.textContent = `🚨 Task time cap (${limitLabel}) reached${multiSuffix}!`;
     if (lastReachedLimitKey !== key) {
       lastReachedLimitKey = key;
-      notifyUser('Task Time Limit Reached!', `You have reached the ${limitMins}m limit for this task.`, true);
+      notifyUser('Task Time Limit Reached!', `You have reached the ${limitLabel} cap for this task.`, true);
     }
-  } else if (limitMins > 5 && liveElapsedMs >= warnMs) {
-    const minsLeft = Math.max(1, Math.ceil((limitMs - liveElapsedMs) / 60000));
+  } else if (limitMins > 5 && totalTaskElapsedMs >= warnMs) {
+    const minsLeft = Math.max(1, Math.ceil((limitMs - totalTaskElapsedMs) / 60000));
     banner.style.display = 'flex';
     banner.classList.remove('limit-reached');
-    bannerText.textContent = `⚠️ ${minsLeft}m left before ${limitMins}m task limit`;
+    bannerText.textContent = `⚠️ ${minsLeft}m left before ${limitLabel} task cap${multiSuffix}`;
     if (lastWarnedLimitKey !== key) {
       lastWarnedLimitKey = key;
       playAlertChime(false);
@@ -799,11 +811,23 @@ function formatDeadlineClock(ts) {
 
 function formatDeadlineSpan(ms) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
+  const days = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   const pad = n => String(n).padStart(2, '0');
+  if (days > 0) return `${days}d ${h}h ${pad(m)}m`;
   return h > 0 ? `${h}h ${pad(m)}m ${pad(s)}s` : `${pad(m)}:${pad(s)}`;
+}
+
+function toLocalDateTimeInputValue(ts) {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${mo}-${da}T${hh}:${mm}`;
 }
 
 function toggleDeadlineDrawer() {
@@ -814,13 +838,11 @@ function toggleDeadlineDrawer() {
   if (btn) btn.classList.toggle('open', isDeadlineDrawerOpen);
 
   if (isDeadlineDrawerOpen) {
-    const timeEl = document.getElementById('deadlineTimeInput');
-    if (timeEl) {
+    const dtEl = document.getElementById('deadlineDateTimeInput');
+    if (dtEl) {
       const existingTs = Number(activeState?.deadlineAt) || pendingDeadlineAt || 0;
-      const base = existingTs > Date.now() ? new Date(existingTs) : new Date(Date.now() + 60 * 60000);
-      const hh = String(base.getHours()).padStart(2, '0');
-      const mm = String(base.getMinutes()).padStart(2, '0');
-      timeEl.value = `${hh}:${mm}`;
+      const baseTs = existingTs > Date.now() ? existingTs : (Date.now() + 24 * 3600 * 1000);
+      dtEl.value = toLocalDateTimeInputValue(baseTs);
     }
   }
 }
@@ -865,24 +887,23 @@ function setDeadlineRelative(totalMins) {
 }
 
 function setDeadlineFromCustomInputs() {
+  const d = Math.max(0, parseInt(document.getElementById('deadlineCustomDays')?.value, 10) || 0);
   const h = Math.max(0, parseInt(document.getElementById('deadlineCustomHours')?.value, 10) || 0);
   const m = Math.max(0, parseInt(document.getElementById('deadlineCustomMins')?.value, 10) || 0);
-  const totalMins = h * 60 + m;
+  const totalMins = d * 1440 + h * 60 + m;
   if (totalMins <= 0) return;
   applyTaskDeadline(0, totalMins * 60000);
 }
 
-function setDeadlineClockTime() {
-  const val = document.getElementById('deadlineTimeInput')?.value;
-  if (!val || !val.includes(':')) return;
-  const [hh, mm] = val.split(':').map(n => parseInt(n, 10));
-  if (isNaN(hh) || isNaN(mm)) return;
-  const now = new Date();
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
-  if (target.getTime() <= now.getTime()) {
-    target.setDate(target.getDate() + 1);
+function setDeadlineExactDateTime() {
+  const val = document.getElementById('deadlineDateTimeInput')?.value;
+  if (!val) return;
+  const targetTs = new Date(val).getTime();
+  if (isNaN(targetTs) || targetTs <= Date.now()) {
+    showUndoToast('Choose a future date and time for the deadline', null);
+    return;
   }
-  applyTaskDeadline(target.getTime(), 0);
+  applyTaskDeadline(targetTs, 0);
 }
 
 async function clearTaskDeadline(ev) {
@@ -953,9 +974,10 @@ function checkTaskDeadlineBanner(active) {
     banner.classList.add('deadline-staged');
     if (pendingDeadlineOffsetMs > 0) {
       const totalMins = Math.round(pendingDeadlineOffsetMs / 60000);
-      const h = Math.floor(totalMins / 60);
+      const d = Math.floor(totalMins / 1440);
+      const h = Math.floor((totalMins % 1440) / 60);
       const m = totalMins % 60;
-      const spanLabel = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+      const spanLabel = d > 0 ? (h > 0 ? `${d}d ${h}h` : `${d}d`) : (h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`);
       const estClock = formatDeadlineClock(now + pendingDeadlineOffsetMs);
       textEl.textContent = `⏰ Deadline on start: +${spanLabel} (~${estClock})`;
     } else {
@@ -1019,7 +1041,8 @@ function renderParkedTasks(parkedList, hasActive) {
 
   container.style.display = 'flex';
   const now = Date.now();
-  const sig = `${Boolean(hasActive)}|${isPrivacyMode}|` + list.map(p => `${p.id}:${p.taskName}:${p.elapsedMs}:${p.deadlineAt}`).join('||');
+  const repWord = (lastData?.settings?.reportingLabel && String(lastData.settings.reportingLabel).trim()) || 'Reported';
+  const sig = `${Boolean(hasActive)}|${isPrivacyMode}|${repWord}|${(lastData?.logs || []).length}|` + list.map(p => `${p.id}:${p.taskName}:${p.elapsedMs}:${p.deadlineAt}`).join('||');
   if (container.dataset.sig !== sig) {
     container.dataset.sig = sig;
     const resumeLabel = hasActive ? '⇄ Swap' : '▶ Resume';
@@ -1034,19 +1057,27 @@ function renderParkedTasks(parkedList, hasActive) {
         const dlHtml = dl
           ? `<div class="parked-deadline-line${dlCls}" data-parked-dl="${p.id}">${escapeHtml(dl.text)}</div>`
           : '';
+        const priorRepMs = getTaskPriorReportedMs(p.taskName);
+        const priorHtml = priorRepMs > 0
+          ? `<div class="parked-prior-sub">✓ ${escapeHtml(repWord)} so far: ${formatTextDuration(priorRepMs)}</div>`
+          : '';
+        const hasNewElapsed = (p.elapsedMs || 0) >= 1000;
+        const elapsedLabel = hasNewElapsed ? formatHMS(p.elapsedMs) : '00:00 (Next day)';
         return `
           <div class="parked-item${stateCls}" data-parked-card="${p.id}">
             <div class="parked-info">
               <div class="parked-title-row">
                 <span class="parked-name" title="${escapeHtml(maskText(p.taskName))}">${escapeHtml(maskText(p.taskName))}</span>
-                <span class="parked-elapsed">${formatHMS(p.elapsedMs || 0)}</span>
+                <span class="parked-elapsed">${elapsedLabel}</span>
               </div>
+              ${priorHtml}
               ${dlHtml}
             </div>
             <div class="parked-actions">
               <button type="button" class="parked-btn resume-btn" onclick="unparkTask(${p.id})" title="${resumeTitle}">${resumeLabel}</button>
-              <button type="button" class="parked-btn complete-btn" onclick="completeParkedTask(${p.id})" title="Complete &amp; log this task">✓</button>
-              <button type="button" class="parked-btn discard-btn" onclick="discardParkedTask(${p.id})" title="Discard on-hold task">×</button>
+              ${hasNewElapsed ? `<button type="button" class="parked-btn complete-btn parked-checkpoint-btn" onclick="checkpointReportParked(${p.id})" title="Mark ${escapeHtml(repWord)} so far (copies minutes) &amp; keep task On Hold for next day">✅</button>` : ''}
+              ${hasNewElapsed ? `<button type="button" class="parked-btn complete-btn" onclick="completeParkedTask(${p.id})" title="Finish &amp; move to un-billed logs">✓</button>` : ''}
+              <button type="button" class="parked-btn discard-btn" onclick="discardParkedTask(${p.id})" title="${hasNewElapsed ? 'Discard on-hold task' : 'Close multi-day hold (reported logs stay saved)'}">×</button>
             </div>
           </div>
         `;
@@ -1607,6 +1638,7 @@ function renderStats(active, allLogs) {
 
     checkTaskLimitBanner(active, liveElapsed);
     checkTaskDeadlineBanner(active);
+    updateActivePriorReportedBadge(active);
 
     const longBanner = document.getElementById('longRunningBanner');
     if (longBanner) {
@@ -1615,6 +1647,7 @@ function renderStats(active, allLogs) {
   } else {
     checkTaskLimitBanner(null, 0);
     checkTaskDeadlineBanner(null);
+    updateActivePriorReportedBadge(null);
     const longBanner = document.getElementById('longRunningBanner');
     if (longBanner) longBanner.style.display = 'none';
   }
@@ -2221,6 +2254,9 @@ function renderProjectsView(active, unrepLogs, repLogs) {
                       <button class="btn-chip report-chip" data-action="batch-report" data-task="${safeTaskAttr}" title="Mark all sessions in this task as ${(escapeHtml(lastData?.settings?.reportingLabel || 'Reported')).toLowerCase()}">
                         ${CHECK_SVG} ${escapeHtml(lastData?.settings?.reportingLabel || 'Report')}
                       </button>
+                      <button class="btn-chip task-checkpoint-chip" data-action="checkpoint-task" data-task="${safeTaskAttr}" title="Mark today's hours as ${(escapeHtml(lastData?.settings?.reportingLabel || 'Reported')).toLowerCase()} (copies minutes) &amp; keep task On Hold for next day">
+                        📌 Keep
+                      </button>
                       <button class="btn-chip" data-action="start-task" data-task="${safeTaskAttr}" title="${active ? 'Save current & switch to this task' : 'Start new session for this task'}">
                         ${PLUS_SVG} ${active ? 'Switch' : 'Start'}
                       </button>
@@ -2387,6 +2423,9 @@ document.getElementById('projectsContainer').addEventListener('click', e => {
     if (log && log.notes) {
       copyTextToClipboard(log.notes, 'Copied session note to clipboard');
     }
+  } else if (action === 'checkpoint-task') {
+    e.stopPropagation();
+    checkpointReportTaskGroup(actionEl.dataset.task);
   } else if (action === 'batch-report') {
     e.stopPropagation();
     batchReportTask(actionEl.dataset.task);
@@ -3862,6 +3901,8 @@ function openEdit(id) {
   if (isPrivacyMode) return;
   const log = lastData?.logs?.find(l => l.id === id);
   if (!log) return;
+  const lockBanner = document.getElementById('editReportedLockBanner');
+  if (lockBanner) lockBanner.style.display = log.reported ? 'block' : 'none';
   const totalMins = Math.max(1, Math.round(log.duration / 60000));
   document.getElementById('editId').value = id;
   document.getElementById('editName').value = log.taskName;
@@ -5212,4 +5253,85 @@ function printTimesheetPdf() {
     frame.contentWindow.focus();
     frame.contentWindow.print();
   }, 120);
+}
+
+
+// === Work Tracker v2.7: Multi-Day Task Progress & Daily Checkpoint Reporting ===
+function getTaskPriorReportedMs(taskName) {
+  if (!taskName || !lastData?.logs) return 0;
+  return lastData.logs
+    .filter(l => l.reported && l.taskName === taskName)
+    .reduce((sum, l) => sum + (Number(l.duration) || 0), 0);
+}
+
+function updateActivePriorReportedBadge(active) {
+  const el = document.getElementById('activePriorReportedBadge');
+  if (!el) return;
+  if (!active || !active.taskName) {
+    el.style.display = 'none';
+    return;
+  }
+  const priorMs = getTaskPriorReportedMs(active.taskName);
+  if (priorMs <= 0) {
+    el.style.display = 'none';
+    return;
+  }
+  const repWord = (lastData?.settings?.reportingLabel && String(lastData.settings.reportingLabel).trim()) || 'Reported';
+  el.style.display = 'inline-flex';
+  el.textContent = `✓ ${repWord} earlier on this task: ${formatTextDuration(priorMs)}`;
+}
+
+async function handleCheckpointResponse(data, taskName) {
+  const repMs = Number(data?._checkpointReportedMs) || 0;
+  applyServerState(data, false);
+  const repWord = (lastData?.settings?.reportingLabel && String(lastData.settings.reportingLabel).trim()) || 'Reported';
+  if (repMs > 0) {
+    const mins = getExactMins(repMs);
+    try { await navigator.clipboard.writeText(String(mins)); } catch (e) {}
+    showUndoToast(`${repWord} ${formatTextDuration(repMs)} (${mins}m copied) — "${maskText(taskName)}" kept On Hold`, null);
+  } else {
+    showUndoToast(`"${maskText(taskName)}" pinned On Hold for next session`, null);
+  }
+}
+
+async function checkpointReportActive() {
+  if (!activeState) return;
+  const notes = isPrivacyMode
+    ? activeState.notes
+    : (document.getElementById('activeNotes')?.value ?? activeState.notes);
+  const taskName = isPrivacyMode
+    ? activeState.taskName
+    : (document.getElementById('taskInput')?.value.trim() || activeState.taskName);
+  const data = await mutate('POST', '/api/checkpoint-report', {
+    source: 'active',
+    taskName,
+    notes,
+    keepRunning: false,
+    timestamp: Date.now()
+  });
+  savedDraftTaskInput = '';
+  const input = document.getElementById('taskInput');
+  if (input && !isPrivacyMode) input.value = '';
+  await handleCheckpointResponse(data, taskName);
+}
+
+async function checkpointReportParked(parkedId) {
+  const target = (lastData?.parked || []).find(p => p.id === parkedId);
+  if (!target) return;
+  const data = await mutate('POST', '/api/checkpoint-report', {
+    source: 'parked',
+    parkedId,
+    timestamp: Date.now()
+  });
+  await handleCheckpointResponse(data, target.taskName);
+}
+
+async function checkpointReportTaskGroup(taskName) {
+  if (!taskName) return;
+  const data = await mutate('POST', '/api/checkpoint-report', {
+    source: 'task',
+    taskName,
+    timestamp: Date.now()
+  });
+  await handleCheckpointResponse(data, taskName);
 }

@@ -4,7 +4,7 @@ const fs = require('fs');
 const https = require('https');
 const path = require('path');
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const CONFIG_FILE = process.env.WT_CONFIG_FILE ? path.resolve(process.env.WT_CONFIG_FILE) : path.join(__dirname, 'config.json');
 
 function loadRuntimeConfig() {
@@ -1090,6 +1090,165 @@ app.post('/api/queue/:id/start', (req, res) => {
   res.json(data);
 });
 
+app.post('/api/checkpoint-report', (req, res) => {
+  const { source, parkedId, taskName: reqTaskName, notes: reqNotes, keepRunning, timestamp } = req.body || {};
+  const data = readData();
+  const now = timestamp || Date.now();
+  const activeWs = data.settings?.activeWorkspace || 'default';
+  if (!Array.isArray(data.parked)) data.parked = [];
+
+  let targetMeta = null;
+  let newlyReportedMs = 0;
+
+  if (source === 'active' && data.active) {
+    const cleanTask = (typeof reqTaskName === 'string' && reqTaskName.trim()) ? reqTaskName.trim() : data.active.taskName;
+    const cleanNotes = reqNotes !== undefined ? String(reqNotes) : (data.active.notes || '');
+    data.active.taskName = cleanTask;
+    data.active.notes = cleanNotes;
+    const liveMs = getElapsedMs(data.active, now);
+    targetMeta = {
+      id: now + Math.floor(Math.random() * 900) + 10,
+      workspace: data.active.workspace || activeWs,
+      taskName: cleanTask,
+      notes: cleanNotes,
+      limitMins: Number(data.active.limitMins) > 0 ? Math.floor(Number(data.active.limitMins)) : 0,
+      deadlineAt: Number(data.active.deadlineAt) > 0 ? Math.floor(Number(data.active.deadlineAt)) : 0,
+      rate: Math.max(0, Number(data.active.rate) || 0),
+      fxRate: Number(data.active.fxRate) > 0 ? Number(data.active.fxRate) : getEffectiveSnapshotFx(data)
+    };
+    if (liveMs >= 1000) {
+      const beforeIds = new Set(data.logs.map(l => l.id));
+      finalizeActiveSession(data, now, cleanNotes);
+      data.logs.forEach(l => {
+        if (!beforeIds.has(l.id)) {
+          l.reported = true;
+          newlyReportedMs += l.duration || 0;
+        }
+      });
+    } else {
+      data.active = null;
+    }
+    if (!keepRunning && (data.pomo.state === 'work' || data.pomo.state === 'nagWork')) {
+      data.pomo.state = 'idle';
+      data.pomo.endTime = 0;
+    }
+  } else if (source === 'parked') {
+    const pid = parseInt(parkedId, 10);
+    const idx = data.parked.findIndex(p => p.id === pid);
+    if (idx === -1) return res.status(404).json({ error: 'On-hold task not found' });
+    const item = data.parked.splice(idx, 1)[0];
+    targetMeta = {
+      id: item.id || (now + 11),
+      workspace: item.workspace || activeWs,
+      taskName: item.taskName,
+      notes: item.notes || '',
+      limitMins: Number(item.limitMins) > 0 ? Math.floor(Number(item.limitMins)) : 0,
+      deadlineAt: Number(item.deadlineAt) > 0 ? Math.floor(Number(item.deadlineAt)) : 0,
+      rate: Math.max(0, Number(item.rate) || 0),
+      fxRate: Number(item.fxRate) > 0 ? Number(item.fxRate) : getEffectiveSnapshotFx(data)
+    };
+    if ((item.elapsedMs || 0) >= 1000) {
+      const prevActive = data.active;
+      const endTs = item.parkedAt || now;
+      const startTs = Math.min(item.originalStartTime || endTs, endTs);
+      const beforeIds = new Set(data.logs.map(l => l.id));
+      data.active = {
+        id: now + Math.floor(Math.random() * 900) + 20,
+        workspace: targetMeta.workspace,
+        taskName: targetMeta.taskName,
+        startTime: endTs,
+        originalStartTime: startTs,
+        pausedMs: 0,
+        isPaused: false,
+        pauseStart: null,
+        priorDuration: item.elapsedMs,
+        notes: targetMeta.notes,
+        limitMins: targetMeta.limitMins,
+        deadlineAt: targetMeta.deadlineAt,
+        rate: targetMeta.rate,
+        fxRate: targetMeta.fxRate
+      };
+      finalizeActiveSession(data, endTs);
+      data.active = prevActive;
+      data.logs.forEach(l => {
+        if (!beforeIds.has(l.id)) {
+          l.reported = true;
+          newlyReportedMs += l.duration || 0;
+        }
+      });
+      data.logs.sort((a, b) => b.endTime - a.endTime);
+    }
+  } else if (source === 'task' && typeof reqTaskName === 'string' && reqTaskName.trim()) {
+    const cleanTask = reqTaskName.trim();
+    const matchingUnrep = data.logs.filter(
+      l => !l.reported && l.taskName === cleanTask && (l.workspace || 'default') === activeWs
+    );
+    const latestRef = matchingUnrep[0] || data.logs.find(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs);
+    const maxDl = Math.max(0, ...data.logs.filter(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs).map(l => Number(l.deadlineAt) || 0));
+    const maxLim = Math.max(0, ...data.logs.filter(l => l.taskName === cleanTask && (l.workspace || 'default') === activeWs).map(l => Number(l.limitMins) || 0));
+    targetMeta = {
+      id: now + Math.floor(Math.random() * 900) + 30,
+      workspace: activeWs,
+      taskName: cleanTask,
+      notes: latestRef?.notes || '',
+      limitMins: maxLim,
+      deadlineAt: maxDl,
+      rate: Math.max(0, Number(latestRef?.rate) || 0),
+      fxRate: Number(latestRef?.fxRate) > 0 ? Number(latestRef.fxRate) : getEffectiveSnapshotFx(data)
+    };
+  } else {
+    return res.status(400).json({ error: 'Invalid checkpoint target' });
+  }
+
+  // Also mark any remaining unreported logs for this exact task in the same workspace as reported
+  data.logs.forEach(l => {
+    if (!l.reported && l.taskName === targetMeta.taskName && (l.workspace || 'default') === targetMeta.workspace) {
+      l.reported = true;
+      newlyReportedMs += l.duration || 0;
+    }
+  });
+
+  if (keepRunning && !data.active) {
+    data.active = {
+      workspace: targetMeta.workspace,
+      taskName: targetMeta.taskName,
+      startTime: now,
+      pausedMs: 0,
+      isPaused: false,
+      pauseStart: null,
+      priorDuration: 0,
+      notes: targetMeta.notes,
+      limitMins: targetMeta.limitMins,
+      deadlineAt: targetMeta.deadlineAt,
+      rate: targetMeta.rate,
+      fxRate: targetMeta.fxRate,
+      id: targetMeta.id
+    };
+  } else {
+    // Keep task pinned in On Hold at 00:00:00 if not already active or parked
+    const alreadyActiveSame = data.active && data.active.taskName === targetMeta.taskName && (data.active.workspace || 'default') === targetMeta.workspace;
+    const existingParked = data.parked.find(p => p.taskName === targetMeta.taskName && (p.workspace || 'default') === targetMeta.workspace);
+    if (!alreadyActiveSame && !existingParked) {
+      data.parked.unshift({
+        id: targetMeta.id,
+        workspace: targetMeta.workspace,
+        taskName: targetMeta.taskName,
+        originalStartTime: now,
+        parkedAt: now,
+        elapsedMs: 0,
+        notes: targetMeta.notes,
+        limitMins: targetMeta.limitMins,
+        deadlineAt: targetMeta.deadlineAt,
+        rate: targetMeta.rate,
+        fxRate: targetMeta.fxRate
+      });
+    }
+  }
+
+  saveData(data);
+  res.json({ ...data, _checkpointReportedMs: newlyReportedMs });
+});
+
 app.post('/api/park', (req, res) => {
   const { timestamp, notes, taskName } = req.body || {};
   const data = readData();
@@ -1210,12 +1369,13 @@ app.post('/api/continue', (req, res) => {
   }
 
   const isFromToday = isSameLocalDay(log.startTime, now) && isSameLocalDay(log.endTime, now);
+  const canMergeIntoTodayUnrep = isFromToday && !log.reported;
   const savedLimit = Number(log.limitMins) > 0 ? Math.floor(Number(log.limitMins)) : 0;
   const savedDeadline = (Number(log.deadlineAt) > 0 && (isFromToday || Number(log.deadlineAt) > now))
     ? Math.floor(Number(log.deadlineAt))
     : 0;
 
-  if (isFromToday) {
+  if (canMergeIntoTodayUnrep) {
     data.logs = data.logs.filter(l => l.id !== parsedId);
     data.active = {
       workspace: log.workspace || data.settings?.activeWorkspace || 'default',
@@ -1573,7 +1733,10 @@ app.post('/api/report-task', (req, res) => {
   const { taskName, projectName, reported } = req.body || {};
   const targetState = typeof reported === 'boolean' ? reported : true;
   const data = readData();
+  const activeWs = data.settings?.activeWorkspace || 'default';
+  const multiWs = (data.settings?.workspaces || []).length > 1;
   data.logs.forEach(l => {
+    if (multiWs && (l.workspace || 'default') !== activeWs) return;
     if (projectName) {
       const taskStr = String(l.taskName || '');
       const proj = taskStr.includes(':') ? taskStr.split(':')[0].trim() : getBaseTaskName(taskStr);
@@ -1819,9 +1982,9 @@ app.get('/sw.js', (req, res) => {
   res.set('Content-Type', 'application/javascript');
   res.set('Cache-Control', 'no-store');
   res.send(`
-    const CACHE = 'work-tracker-shell-v48';
+    const CACHE = 'work-tracker-shell-v49';
     self.addEventListener('install', event => {
-      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=48', '/app.js?v=48'])));
+      event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(['/', '/style.css?v=49', '/app.js?v=49'])));
       self.skipWaiting();
     });
     self.addEventListener('activate', event => {

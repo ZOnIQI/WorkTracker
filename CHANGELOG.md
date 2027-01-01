@@ -2,6 +2,16 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.7.0] - 2026-12-26
+
+### Added
+- **Multi-Day Task Deadlines & Cumulative Caps**: Added multi-day deadline presets (`+1d`, `+2d`, `+3d`, `+5d`, `+7d`), an exact **Due Date & Time** picker, multi-day countdown display (`4d 18h left`), and cumulative multi-day task time caps (up to `100h` across sessions).
+- **Daily Checkpoint Reporting (`Report So Far & Hold`)**: Report today's worked hours on a multi-day task in one click (automatically copying newly reported minutes to clipboard) while keeping the task pinned in **On Hold** at `00:00` with its multi-day deadline, Task ID/notes, rate, and time cap intact for tomorrow.
+- **Edit-Safe Session Separation**: Daily checkpoints are saved as independent locked `Reported` records while subsequent days start fresh `00:00` unreported sessions—so editing or trimming new work never corrupts previously reported hours.
+
+### Fixed
+- **Same-Day Continue on Reported Tasks**: Clicking **Continue (`▶`)** on an already-reported session from earlier today now starts a fresh `00:00` unreported session (carrying over notes, rate, and deadline) instead of merging into and un-reporting the submitted record.
+
 ## [2.6.0] - 2026-12-26
 
 ### Added

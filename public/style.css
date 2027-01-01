@@ -3914,3 +3914,64 @@ body.mini-mode .upnext-drawer,
 body.mini-mode .queue-toggle-btn {
   display: none !important;
 }
+
+
+/* === Work Tracker v2.7: Multi-Day Deadlines & Daily Checkpoint Reporting === */
+.paused-extra-actions {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.paused-extra-actions .btn-hold-switch {
+  flex: 1 1 145px;
+  padding: 8px 10px;
+  font-size: 0.77rem;
+}
+
+.btn-checkpoint-report {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-checkpoint-report:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+body.hide-reporting .btn-checkpoint-report,
+body.hide-reporting .parked-checkpoint-btn,
+body.hide-reporting .task-checkpoint-chip {
+  display: none !important;
+}
+
+.prior-reported-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: rgba(46, 160, 67, 0.12);
+  border: 1px solid rgba(46, 160, 67, 0.35);
+  color: var(--text);
+}
+
+.parked-prior-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.edit-reported-lock-banner {
+  margin-bottom: 12px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--amber-glow);
+  border: 1px solid var(--amber);
+  color: var(--text);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}

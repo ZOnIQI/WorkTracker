@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=48">
+  <link rel="stylesheet" href="style.css?v=49">
 </head>
 <body>
   <div id="appWallpaperLayer" class="app-wallpaper-layer" aria-hidden="true"></div>
@@ -126,7 +126,7 @@
           <span>m</span>
           <span class="config-sep">·</span>
           <span>Limit</span>
-          <input type="number" id="taskLimitMins" placeholder="Off" min="0" max="720" oninput="debouncedSaveNotes()" onblur="saveActiveNotes()" title="Optional time cap (min) for this task — leave blank for none">
+          <input type="number" id="taskLimitMins" placeholder="Off" min="0" max="6000" oninput="debouncedSaveNotes()" onblur="saveActiveNotes()" title="Optional time cap (min) for this task — leave blank for none">
           <span>m</span>
         </div>
 
@@ -148,24 +148,35 @@
 
           <div id="deadlineDrawer" class="deadline-drawer" style="display:none;">
             <div class="deadline-presets-row">
-              <span class="deadline-label">In</span>
+              <span class="deadline-label">Hours</span>
               <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(30)">+30m</button>
               <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(60)">+1h</button>
               <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(120)">+2h</button>
               <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(180)">+3h</button>
               <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(240)">+4h</button>
             </div>
+            <div class="deadline-presets-row">
+              <span class="deadline-label">Days</span>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(1440)">+1d</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(2880)">+2d</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(4320)">+3d</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(7200)">+5d</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(10080)">+7d</button>
+            </div>
             <div class="deadline-custom-row">
               <span class="deadline-label">In</span>
+              <input type="number" id="deadlineCustomDays" class="deadline-num-input" min="0" max="60" placeholder="0" aria-label="Deadline days">
+              <span class="deadline-unit">d</span>
               <input type="number" id="deadlineCustomHours" class="deadline-num-input" min="0" max="72" placeholder="0" aria-label="Deadline hours">
               <span class="deadline-unit">h</span>
-              <input type="number" id="deadlineCustomMins" class="deadline-num-input" min="0" max="59" placeholder="30" aria-label="Deadline minutes">
+              <input type="number" id="deadlineCustomMins" class="deadline-num-input" min="0" max="59" placeholder="0" aria-label="Deadline minutes">
               <span class="deadline-unit">m</span>
               <button type="button" class="deadline-apply-btn" onclick="setDeadlineFromCustomInputs()">Set</button>
-              <span class="config-sep">·</span>
-              <span class="deadline-label">At</span>
-              <input type="time" id="deadlineTimeInput" class="deadline-time-input" aria-label="Deadline clock time">
-              <button type="button" class="deadline-apply-btn" onclick="setDeadlineClockTime()">Set</button>
+            </div>
+            <div class="deadline-custom-row">
+              <span class="deadline-label">Due Date</span>
+              <input type="datetime-local" id="deadlineDateTimeInput" class="deadline-time-input" aria-label="Exact deadline date and time">
+              <button type="button" class="deadline-apply-btn" onclick="setDeadlineExactDateTime()">Set</button>
             </div>
           </div>
         </div>
@@ -183,6 +194,7 @@
           <button class="banner-link-btn" onclick="adjustTimerCustom(-60 / (parseInt(document.getElementById('customAdjustMins').value, 10) || 5))">−1h</button>
         </div>
 
+        <div id="activePriorReportedBadge" class="prior-reported-badge" style="display:none;"></div>
         <div class="paused-badge" id="pausedBadge">PAUSED</div>
       </div>
 
@@ -214,9 +226,13 @@
         </div>
 
         <div id="pausedExtraActions" class="paused-extra-actions" style="display:none;">
-          <button type="button" id="holdSwitchBtn" class="btn btn-hold-switch" onclick="parkCurrentTask()" title="Keep this task's timer &amp; deadline on hold so you can work on another task">
+          <button type="button" id="holdSwitchBtn" class="btn btn-hold-switch" onclick="parkCurrentTask()" title="Pause &amp; park this task on hold to work on another task">
             <span>📌</span>
-            <span>Hold Task &amp; Switch to Another</span>
+            <span>Hold &amp; Switch</span>
+          </button>
+          <button type="button" id="checkpointReportBtn" class="btn btn-hold-switch btn-checkpoint-report" onclick="checkpointReportActive()" title="Mark today's worked hours as Reported/Billed (copies minutes) and keep this task On Hold at 00:00 for your next session">
+            <span>✅</span>
+            <span id="checkpointReportBtnLbl">Report So Far &amp; Hold</span>
           </button>
         </div>
 
@@ -245,8 +261,10 @@
               <option value="0">No due</option>
               <option value="60">+1h</option>
               <option value="120">+2h</option>
-              <option value="180">+3h</option>
               <option value="240">+4h</option>
+              <option value="1440">+1d</option>
+              <option value="4320">+3d</option>
+              <option value="7200">+5d</option>
             </select>
             <button type="button" class="deadline-apply-btn" onclick="addQueueItemFromUI()">+ Add</button>
           </div>
@@ -685,6 +703,9 @@
       <h3>Edit Session</h3>
       <button class="icon-action-btn" onclick="document.getElementById('editModal').close()" aria-label="Close">✕</button>
     </div>
+    <div id="editReportedLockBanner" class="edit-reported-lock-banner" style="display:none;">
+      🔒 Already marked as Reported/Billed — future sessions on this task are tracked separately so new work never corrupts this submitted entry.
+    </div>
     <input type="hidden" id="editId">
     <div class="form-group">
       <label for="editName">Task Name (Project: Task)</label>
@@ -840,6 +861,6 @@
 
   <iframe id="timesheetPrintFrame" style="position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;" aria-hidden="true"></iframe>
 
-  <script src="app.js?v=48" defer></script>
+  <script src="app.js?v=49" defer></script>
 </body>
 </html>
