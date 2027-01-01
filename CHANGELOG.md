@@ -2,6 +2,12 @@
 
 All notable changes to Work Tracker are documented in this file.
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **Task Deadlines (Wall-Clock Cutoff)**: Set an optional real-time deadline for any task either **before pressing Start** or **while the timer is running** — using quick relative presets (`+30m`, `+1h`, `+2h`, `+3h`, `+4h`), custom duration (`Xh Ym`), or an exact clock time (`HH:MM`, automatically rolling to tomorrow if already past today).
+- **Live Real-Clock Countdown & Alerts**: Counts down in real wall-clock time even while paused, with an amber 15-minute warning chime/notification and a red overdue alert banner when the deadline passes (without auto-stopping your work timer).
+
 ## [2.1.1] - 2026-12-18
 
 ### Fixed

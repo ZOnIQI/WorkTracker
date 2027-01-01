@@ -139,6 +139,42 @@
           <span id="taskLimitBannerText"></span>
         </div>
 
+        <div id="deadlineSection" class="deadline-section">
+          <div id="deadlineRow" class="deadline-row">
+            <button type="button" id="deadlineToggleBtn" class="deadline-chip-btn" onclick="toggleDeadlineDrawer()" title="Set a wall-clock deadline for this task">
+              <span>⏰</span>
+              <span>Add Deadline</span>
+            </button>
+            <div id="taskDeadlineBanner" class="task-deadline-banner" style="display:none;" onclick="toggleDeadlineDrawer()" title="Click to change deadline">
+              <span id="taskDeadlineBannerText"></span>
+              <button type="button" class="deadline-clear-btn" onclick="clearTaskDeadline(event)" title="Clear deadline" aria-label="Clear deadline">×</button>
+            </div>
+          </div>
+
+          <div id="deadlineDrawer" class="deadline-drawer" style="display:none;">
+            <div class="deadline-presets-row">
+              <span class="deadline-label">In</span>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(30)">+30m</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(60)">+1h</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(120)">+2h</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(180)">+3h</button>
+              <button type="button" class="deadline-preset-btn" onclick="setDeadlineRelative(240)">+4h</button>
+            </div>
+            <div class="deadline-custom-row">
+              <span class="deadline-label">In</span>
+              <input type="number" id="deadlineCustomHours" class="deadline-num-input" min="0" max="72" placeholder="0" aria-label="Deadline hours">
+              <span class="deadline-unit">h</span>
+              <input type="number" id="deadlineCustomMins" class="deadline-num-input" min="0" max="59" placeholder="30" aria-label="Deadline minutes">
+              <span class="deadline-unit">m</span>
+              <button type="button" class="deadline-apply-btn" onclick="setDeadlineFromCustomInputs()">Set</button>
+              <span class="config-sep">·</span>
+              <span class="deadline-label">At</span>
+              <input type="time" id="deadlineTimeInput" class="deadline-time-input" aria-label="Deadline clock time">
+              <button type="button" class="deadline-apply-btn" onclick="setDeadlineClockTime()">Set</button>
+            </div>
+          </div>
+        </div>
+
         <div id="longRunningBanner" class="long-running-banner" style="display:none;">
           <span>Timer running for 4h+ — forgot to stop?</span>
           <button class="banner-link-btn" onclick="adjustTimerCustom(-60 / (parseInt(document.getElementById('customAdjustMins').value, 10) || 5))">−1h</button>

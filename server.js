@@ -628,6 +628,7 @@ app.post('/api/toggle', (req, res) => {
       priorDuration: 0,
       notes: '',
       limitMins: 0,
+      deadlineAt: 0,
       rate: fallbackRate,
       fxRate: getEffectiveSnapshotFx(data),
       id: now
@@ -755,7 +756,7 @@ app.post('/api/pomo', (req, res) => {
 });
 
 app.post('/api/start', (req, res) => {
-  const { taskName, clientId, timestamp, notes, limitMins, rate } = req.body || {};
+  const { taskName, clientId, timestamp, notes, limitMins, deadlineAt, rate } = req.body || {};
   const data = readData();
   const now = timestamp || Date.now();
 
@@ -771,6 +772,7 @@ app.post('/api/start', (req, res) => {
     priorDuration: 0,
     notes: notes ? String(notes) : '',
     limitMins: typeof limitMins === 'number' && limitMins > 0 ? limitMins : 0,
+    deadlineAt: typeof deadlineAt === 'number' && Number.isFinite(deadlineAt) && deadlineAt > 0 ? Math.floor(deadlineAt) : 0,
     rate: typeof rate === 'number' && rate >= 0 ? rate : 0,
     fxRate: getEffectiveSnapshotFx(data),
     id: Number.isSafeInteger(clientId) ? clientId : now + 1
@@ -810,6 +812,9 @@ app.post('/api/active-notes', (req, res) => {
     if (typeof req.body.limitMins === 'number' && req.body.limitMins >= 0) {
       data.active.limitMins = req.body.limitMins;
     }
+    if (typeof req.body.deadlineAt === 'number' && Number.isFinite(req.body.deadlineAt) && req.body.deadlineAt >= 0) {
+      data.active.deadlineAt = req.body.deadlineAt > 0 ? Math.floor(req.body.deadlineAt) : 0;
+    }
     if (typeof req.body.rate === 'number' && !isNaN(req.body.rate) && req.body.rate >= 0) {
       data.active.rate = req.body.rate;
     }
@@ -843,6 +848,7 @@ app.post('/api/continue', (req, res) => {
       originalStartTime: log.originalStartTime || log.startTime,
       notes: log.notes || '',
       limitMins: 0,
+      deadlineAt: 0,
       rate: Number(log.rate) || 0,
       fxRate: Number(log.fxRate) > 0 ? Number(log.fxRate) : getEffectiveSnapshotFx(data),
       id: log.id
@@ -858,6 +864,7 @@ app.post('/api/continue', (req, res) => {
       priorDuration: 0,
       notes: log.notes || '',
       limitMins: 0,
+      deadlineAt: 0,
       rate: Number(log.rate) || 0,
       fxRate: getEffectiveSnapshotFx(data),
       id: now + 1

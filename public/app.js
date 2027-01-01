@@ -122,6 +122,12 @@ let isServerConnected = true;
 
 // Track per-task limit alerts so we only chime once at 5m-warning and once at limit
 let lastWarnedLimitKey = '';
+let isDeadlineDrawerOpen = false;
+let pendingDeadlineAt = 0;
+let pendingDeadlineOffsetMs = 0;
+let lastWarnedDeadlineKey = '';
+let lastReachedDeadlineKey = '';
+const deadlineInitialSpanMs = {};
 let lastReachedLimitKey = '';
 let lastComputedTodayMs = 0;
 let lastComputedUnrepMs = 0;
@@ -743,6 +749,200 @@ function checkTaskLimitBanner(active, liveElapsedMs) {
   }
 }
 
+
+// --- OPTIONAL TASK DEADLINE (WALL-CLOCK CUTOFF) ---
+function formatDeadlineClock(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (sameDay) return timeStr;
+  const tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const isTomorrow = d.getFullYear() === tom.getFullYear() && d.getMonth() === tom.getMonth() && d.getDate() === tom.getDate();
+  if (isTomorrow) return `Tomorrow ${timeStr}`;
+  const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${dateStr} ${timeStr}`;
+}
+
+function formatDeadlineSpan(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}h ${pad(m)}m ${pad(s)}s` : `${pad(m)}:${pad(s)}`;
+}
+
+function toggleDeadlineDrawer() {
+  isDeadlineDrawerOpen = !isDeadlineDrawerOpen;
+  const drawer = document.getElementById('deadlineDrawer');
+  const btn = document.getElementById('deadlineToggleBtn');
+  if (drawer) drawer.style.display = isDeadlineDrawerOpen ? 'flex' : 'none';
+  if (btn) btn.classList.toggle('open', isDeadlineDrawerOpen);
+
+  if (isDeadlineDrawerOpen) {
+    const timeEl = document.getElementById('deadlineTimeInput');
+    if (timeEl) {
+      const existingTs = Number(activeState?.deadlineAt) || pendingDeadlineAt || 0;
+      const base = existingTs > Date.now() ? new Date(existingTs) : new Date(Date.now() + 60 * 60000);
+      const hh = String(base.getHours()).padStart(2, '0');
+      const mm = String(base.getMinutes()).padStart(2, '0');
+      timeEl.value = `${hh}:${mm}`;
+    }
+  }
+}
+
+async function applyTaskDeadline(deadlineAtTs, offsetMs = 0) {
+  const now = Date.now();
+  if (activeState) {
+    const finalTs = deadlineAtTs > 0 ? Math.floor(deadlineAtTs) : (offsetMs > 0 ? Math.floor(now + offsetMs) : 0);
+    if (finalTs <= now) return;
+    const key = `${activeState.id}_${finalTs}`;
+    deadlineInitialSpanMs[key] = finalTs - now;
+    isDeadlineDrawerOpen = false;
+    const drawer = document.getElementById('deadlineDrawer');
+    if (drawer) drawer.style.display = 'none';
+    const data = await mutate('POST', '/api/active-notes', { deadlineAt: finalTs });
+    if (data) {
+      activeState = data.active;
+      lastData = data;
+      checkTaskDeadlineBanner(activeState);
+    }
+  } else {
+    if (offsetMs > 0) {
+      pendingDeadlineOffsetMs = Math.floor(offsetMs);
+      pendingDeadlineAt = 0;
+    } else if (deadlineAtTs > now) {
+      pendingDeadlineAt = Math.floor(deadlineAtTs);
+      pendingDeadlineOffsetMs = 0;
+    } else {
+      return;
+    }
+    isDeadlineDrawerOpen = false;
+    const drawer = document.getElementById('deadlineDrawer');
+    if (drawer) drawer.style.display = 'none';
+    checkTaskDeadlineBanner(null);
+  }
+}
+
+function setDeadlineRelative(totalMins) {
+  const mins = Number(totalMins) || 0;
+  if (mins <= 0) return;
+  applyTaskDeadline(0, mins * 60000);
+}
+
+function setDeadlineFromCustomInputs() {
+  const h = Math.max(0, parseInt(document.getElementById('deadlineCustomHours')?.value, 10) || 0);
+  const m = Math.max(0, parseInt(document.getElementById('deadlineCustomMins')?.value, 10) || 0);
+  const totalMins = h * 60 + m;
+  if (totalMins <= 0) return;
+  applyTaskDeadline(0, totalMins * 60000);
+}
+
+function setDeadlineClockTime() {
+  const val = document.getElementById('deadlineTimeInput')?.value;
+  if (!val || !val.includes(':')) return;
+  const [hh, mm] = val.split(':').map(n => parseInt(n, 10));
+  if (isNaN(hh) || isNaN(mm)) return;
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  applyTaskDeadline(target.getTime(), 0);
+}
+
+async function clearTaskDeadline(ev) {
+  if (ev) ev.stopPropagation();
+  pendingDeadlineAt = 0;
+  pendingDeadlineOffsetMs = 0;
+  isDeadlineDrawerOpen = false;
+  const drawer = document.getElementById('deadlineDrawer');
+  if (drawer) drawer.style.display = 'none';
+  if (activeState) {
+    const data = await mutate('POST', '/api/active-notes', { deadlineAt: 0 });
+    if (data) {
+      activeState = data.active;
+      lastData = data;
+    }
+  }
+  checkTaskDeadlineBanner(activeState);
+}
+
+function checkTaskDeadlineBanner(active) {
+  const btn = document.getElementById('deadlineToggleBtn');
+  const banner = document.getElementById('taskDeadlineBanner');
+  const textEl = document.getElementById('taskDeadlineBannerText');
+  if (!btn || !banner || !textEl) return;
+
+  const now = Date.now();
+  const activeDeadline = Number(active?.deadlineAt) || 0;
+
+  if (active && activeDeadline > 0) {
+    btn.style.display = 'none';
+    banner.style.display = 'flex';
+    banner.classList.remove('deadline-staged', 'deadline-warning', 'deadline-overdue');
+
+    const remainingMs = activeDeadline - now;
+    const dueLabel = formatDeadlineClock(activeDeadline);
+    const key = `${active.id}_${activeDeadline}`;
+    const warnThresholdMs = 15 * 60000;
+
+    if (remainingMs <= 0) {
+      const overdueMs = Math.abs(remainingMs);
+      banner.classList.add('deadline-overdue');
+      textEl.textContent = `🚨 Deadline passed · +${formatDeadlineSpan(overdueMs)} (Due ${dueLabel})`;
+      if (lastReachedDeadlineKey !== key) {
+        lastReachedDeadlineKey = key;
+        notifyUser('Task Deadline Reached!', `Deadline (${dueLabel}) reached for "${maskText(active.taskName)}".`, true);
+      }
+    } else if (remainingMs <= warnThresholdMs) {
+      banner.classList.add('deadline-warning');
+      textEl.textContent = `⚠️ Due ${dueLabel} · ${formatDeadlineSpan(remainingMs)} left`;
+      const initialSpan = deadlineInitialSpanMs[key];
+      const shouldChime = initialSpan === undefined || initialSpan > warnThresholdMs;
+      if (shouldChime && lastWarnedDeadlineKey !== key) {
+        lastWarnedDeadlineKey = key;
+        playAlertChime(false);
+        notifyUser('Deadline Approaching', `${Math.max(1, Math.ceil(remainingMs / 60000))}m left until ${dueLabel}.`, false);
+      }
+    } else {
+      textEl.textContent = `⏳ Due ${dueLabel} · ${formatDeadlineSpan(remainingMs)} left`;
+    }
+    return;
+  }
+
+  // Idle state: show staged deadline if user picked one before pressing Start
+  if (!active && (pendingDeadlineOffsetMs > 0 || pendingDeadlineAt > now)) {
+    btn.style.display = 'none';
+    banner.style.display = 'flex';
+    banner.classList.remove('deadline-warning', 'deadline-overdue');
+    banner.classList.add('deadline-staged');
+    if (pendingDeadlineOffsetMs > 0) {
+      const totalMins = Math.round(pendingDeadlineOffsetMs / 60000);
+      const h = Math.floor(totalMins / 60);
+      const m = totalMins % 60;
+      const spanLabel = h > 0 ? (m > 0 ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+      const estClock = formatDeadlineClock(now + pendingDeadlineOffsetMs);
+      textEl.textContent = `⏰ Deadline on start: +${spanLabel} (~${estClock})`;
+    } else {
+      const dueLabel = formatDeadlineClock(pendingDeadlineAt);
+      textEl.textContent = `⏰ Deadline on start: ${dueLabel} (${formatDeadlineSpan(pendingDeadlineAt - now)})`;
+    }
+    return;
+  }
+
+  // Clear stale past pending clock deadline if time passed while idle
+  if (!active && pendingDeadlineAt > 0 && pendingDeadlineAt <= now) {
+    pendingDeadlineAt = 0;
+  }
+
+  banner.style.display = 'none';
+  banner.classList.remove('deadline-staged', 'deadline-warning', 'deadline-overdue');
+  btn.style.display = 'inline-flex';
+  btn.classList.toggle('open', isDeadlineDrawerOpen);
+}
+
 // --- API & STATE ---
 async function fetchState() {
   let data = null;
@@ -1076,6 +1276,7 @@ function renderStats(active, allLogs) {
     });
 
     checkTaskLimitBanner(active, liveElapsed);
+    checkTaskDeadlineBanner(active);
 
     const longBanner = document.getElementById('longRunningBanner');
     if (longBanner) {
@@ -1083,6 +1284,7 @@ function renderStats(active, allLogs) {
     }
   } else {
     checkTaskLimitBanner(null, 0);
+    checkTaskDeadlineBanner(null);
     const longBanner = document.getElementById('longRunningBanner');
     if (longBanner) longBanner.style.display = 'none';
   }
@@ -1362,6 +1564,7 @@ setInterval(() => {
     updateDocumentTitle(activeState);
     if (lastData) renderStats(activeState, lastData.logs);
   }
+  checkTaskDeadlineBanner(activeState);
 }, 1000);
 
 // --- RENDER ---
@@ -2473,12 +2676,28 @@ async function startTimer() {
   expandedProjects.add('unrep_task_' + taskName);
   saveExpandedState();
 
+  const now = Date.now();
+  let deadlineAt = 0;
+  if (pendingDeadlineOffsetMs > 0) {
+    deadlineAt = now + pendingDeadlineOffsetMs;
+  } else if (pendingDeadlineAt > now) {
+    deadlineAt = pendingDeadlineAt;
+  }
   const data = await mutate('POST', '/api/start', {
     taskName,
     rate,
-    clientId: Date.now(),
-    timestamp: Date.now()
+    deadlineAt,
+    clientId: now,
+    timestamp: now
   });
+  if (deadlineAt > 0 && data?.active?.id) {
+    deadlineInitialSpanMs[`${data.active.id}_${Math.floor(deadlineAt)}`] = deadlineAt - now;
+  }
+  pendingDeadlineAt = 0;
+  pendingDeadlineOffsetMs = 0;
+  isDeadlineDrawerOpen = false;
+  const drawer = document.getElementById('deadlineDrawer');
+  if (drawer) drawer.style.display = 'none';
   applyServerState(data, false);
 }
 
