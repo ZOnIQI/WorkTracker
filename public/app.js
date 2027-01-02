@@ -1283,10 +1283,23 @@ async function discardParkedTask(id) {
 }
 
 // --- API & STATE ---
+async function _fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
 async function fetchState() {
   let data = null;
   try {
-    const res = await fetch('/api/state');
+    const res = await _fetchWithTimeout('/api/state');
     if (!res.ok) throw new Error('Status error');
     data = await res.json();
     setConnectionState(true);
@@ -1359,7 +1372,7 @@ async function mutate(method, url, body) {
   const options = { method, headers: { 'Content-Type': 'application/json' } };
   if (body) options.body = JSON.stringify(body);
   try {
-    const res = await fetch(url, options);
+    const res = await _fetchWithTimeout(url, options);
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || 'Request failed');
